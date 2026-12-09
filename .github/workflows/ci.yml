@@ -297,14 +297,14 @@ jobs:
           diff "$RUNNER_TEMP/format16-before.sha256" "$RUNNER_TEMP/format16-after.sha256"
       - name: Current checkout scaffold
         run: |
-          test "$("$RUNNER_TEMP/forge" version)" = 'forge 0.23.2'
+          test "$("$RUNNER_TEMP/forge" version)" = 'forge 0.23.3'
           "$RUNNER_TEMP/forge" new "$RUNNER_TEMP/current-app" --module example.com/currentapp
           cd "$RUNNER_TEMP/current-app"
           grep -Fxq 'go 1.26.12' go.mod
-          grep -q 'github.com/ShanilKoshitha/goforge v0.23.0' go.mod
+          grep -q 'github.com/ShanilKoshitha/goforge v0.23.2' go.mod
           test -z "$(grep '^replace ' go.mod || true)"
-          grep -Fqx 'github.com/ShanilKoshitha/goforge v0.23.0 h1:bjSSvFM3rBH/aJ2TesGxO7n8vcG0cPJUQVPgAT9SotY=' go.sum
-          grep -Fqx 'github.com/ShanilKoshitha/goforge v0.23.0/go.mod h1:UQE0b3seoEHYB618VF1jcflF59zBrHJOEMdGEWkMpPM=' go.sum
+          grep -Fqx 'github.com/ShanilKoshitha/goforge v0.23.2 h1:q/65sLthijJQpto9ZzG3/HOtm0ET8Bpomn8BTuJDpoA=' go.sum
+          grep -Fqx 'github.com/ShanilKoshitha/goforge v0.23.2/go.mod h1:5hpHaWRKBSFAULPVWJW1hRch0/U65MCgda65mlt3VlM=' go.sum
           grep -q '^version: 17$' forge.yaml
           test -f cmd/diagnostics/main.go
           test -f cmd/diagnostics/main_test.go

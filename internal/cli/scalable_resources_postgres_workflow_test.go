@@ -188,8 +188,8 @@ func assertScalableFreshScaffoldContract(t *testing.T, directory, root string) {
 			break
 		}
 	}
-	if runtimeVersion != "v0.23.0" {
-		t.Fatalf("fresh scalable application runtime = %q, want public v0.23.0:\n%s", runtimeVersion, moduleSource)
+	if runtimeVersion != "v0.23.2" {
+		t.Fatalf("fresh scalable application runtime = %q, want public v0.23.2:\n%s", runtimeVersion, moduleSource)
 	}
 	var replacement string
 	for _, directive := range module.Replace {
@@ -207,8 +207,8 @@ func assertScalableFreshScaffoldContract(t *testing.T, directory, root string) {
 		t.Fatal(err)
 	}
 	wantSums := map[string]bool{
-		"github.com/ShanilKoshitha/goforge v0.23.0 h1:bjSSvFM3rBH/aJ2TesGxO7n8vcG0cPJUQVPgAT9SotY=":        false,
-		"github.com/ShanilKoshitha/goforge v0.23.0/go.mod h1:UQE0b3seoEHYB618VF1jcflF59zBrHJOEMdGEWkMpPM=": false,
+		"github.com/ShanilKoshitha/goforge v0.23.2 h1:q/65sLthijJQpto9ZzG3/HOtm0ET8Bpomn8BTuJDpoA=":        false,
+		"github.com/ShanilKoshitha/goforge v0.23.2/go.mod h1:5hpHaWRKBSFAULPVWJW1hRch0/U65MCgda65mlt3VlM=": false,
 	}
 	for _, line := range strings.Split(strings.TrimSpace(string(sums)), "\n") {
 		if !strings.HasPrefix(line, runtimeModule+" ") {

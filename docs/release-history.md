@@ -2,14 +2,15 @@
 
 [Documentation home](index.md)
 
-GoForge is pre-v1. CLI v0.23.1 generates format-17 projects pinned to runtime
-v0.23.0. Existing applications keep their generated source when you install a
+GoForge is pre-v1. CLI v0.23.3 generates format-17 projects pinned to runtime
+v0.23.2. Existing applications keep their generated source when you install a
 new CLI or update the runtime. See the [CLI compatibility notes](cli.md).
 
 ## Recent releases
 
 | Release | Application changes |
 | --- | --- |
+| v0.23.2–v0.23.3 | v0.23.2 hardens local redirects, session cookies, and build staging. v0.23.3 adopts that runtime in format 17 and includes stronger deployment defaults, bounded authentication and readiness work, and separate registration and sign-in. [Upgrade guide](security-upgrade.md) |
 | v0.23.0–v0.23.1 | v0.23.0 published the diagnostic runtime. v0.23.1 adopted it in format 17 and added read-only `forge doctor` and `forge routes:list` backed by application-owned Go. [Diagnostics](diagnostics.md) · [v0.23 acceptance](MILESTONE_0.23.md) |
 | v0.22.0–v0.22.1 | Format 16 added typed list filters and sorting, and bounded, no-JavaScript search and pagination for relationship choices. [Resource browsing](building-an-app.md#browse-resources-and-select-relationships-at-scale) · [v0.22 acceptance](MILESTONE_0.22.md) |
 | v0.21.0–v0.21.1 | v0.21.0 added compile-time component attributes, deterministic class forwarding, and explicit selection for multi-form views. v0.21.1 adopted the compiler in format 15 alongside accessible input, textarea, and select components and isolated form state. [View language](view-language.md) |

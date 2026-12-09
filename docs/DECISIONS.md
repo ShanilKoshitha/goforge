@@ -1645,7 +1645,7 @@ continue to record acceptance evidence.
 
 ## D053 — Harden new applications and verify the supported Go baseline
 
-**Status** — implemented on the security branch, pending runtime publication.
+**Status** — public runtime v0.23.2 verified and adopted by the v0.23.3 scaffold.
 
 Use Go 1.26.12 for the framework, generated modules, and release checks. Scan the
 framework, a generated app linked to the checkout, and the public-runtime
@@ -1665,7 +1665,7 @@ changes to an existing app, users sign in again. Existing projects also own
 their dependency pins, deployment settings, and auth code. Update and rebuild
 them explicitly.
 
-Keep the accepted public format-17 runtime and its verified sums until the
-fixed runtime is published. Use `forge new --replace` when qualifying the full
-security branch. Publish the fixed runtime, then adopt its immutable checksum
-and repeat the public no-replace checks before releasing a hardened scaffold.
+The release qualified the fixed runtime before publication. Forge v0.23.3
+adopts the v0.23.2 runtime after verifying the Git tag, Go proxy origin, and
+both checksum database hashes. The fresh-app qualification uses ordinary
+generation and the public dependency rather than a checkout replacement.
