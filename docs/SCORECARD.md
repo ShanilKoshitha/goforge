@@ -2782,3 +2782,23 @@ and Mailpit delivery were outside that live run.
 
 The README now links directly to the application, ORM, jobs, schedules, CLI,
 and release guides. All ten README links resolve to tracked repository files.
+
+# Security hardening branch — 2026-12-09
+
+| Check | Evidence |
+| --- | --- |
+| Go and dependency baseline | Go 1.26.12, `pgx` v5.13.0, and `x/text` v0.41.0 in framework and fresh scaffold. The pinned `govulncheck` v1.10.0 framework scan reported zero findings. |
+| Released-runtime scaffold | A fresh no-replace dependency baseline passed `go mod tidy -diff` and `go mod verify` with the accepted public runtime checksum. |
+| Framework boundary regressions | Fresh race runs passed for HTTP, sessions, CSRF, passwords, tokens, SMTP, ORM, jobs, scheduling, validation, views, and assets. Focused build staging and legacy format-4 build and serving checks passed. |
+| Fresh generated apps | Win64 race tests, vet, module check and server build passed for both the checkout-linked app and the no-replace app. Both apps generated and tested an owner-scoped Issue resource. |
+| Final advisory results | `govulncheck` v1.10.0 and Go 1.26.12 reported zero findings for the framework and both generated apps with Windows and Linux application build settings. The advisory feed identified its update as 2026-12-04 UTC. |
+| Native Linux | Checksum-verified Go 1.26.12 in Ubuntu passed targeted HTTP, session, security, SMTP, proxy, and build tests. Fresh checkout-linked app tests, vet, and server build passed. Native Linux used `CGO_ENABLED=0`. |
+| Live PostgreSQL on Windows | All eleven generated-app PostgreSQL workflows passed under the race detector, including registration, account recovery, personal tokens, resource ownership, and development orchestration. The ORM, job, schedule, and rate-limit PostgreSQL package tests passed. |
+| Full Windows race coverage | The framework run covered all 26 packages. Two format-6 fixture tests initially failed because their temporary module replacements still had the old Go minimum. Both passed together after normalizing the copied modules. The checked-in format-6 application was preserved. |
+
+The initial integration run stopped before the final scaffold fixtures landed.
+The fixed race run used PostgreSQL on loopback. The rate-limit test now moves
+the persisted expiry explicitly so connection re-establishment can be tested
+without racing a 150 ms window. The Linux cancellation test helper now keeps a
+timer pending until the parent terminates it. Its final native Linux and Windows
+race reruns passed. Runtime publication and adoption are separate release gates.

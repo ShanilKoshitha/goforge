@@ -1,6 +1,7 @@
 package application_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -51,12 +52,14 @@ func TestReadinessFailsClosedWithoutDatabase(t *testing.T) {
 	}
 }
 
-func TestProductionCustomStoresRequireAtomicRegistration(t *testing.T) {
+func TestProductionSupportsCustomSessionAndRateLimitStores(t *testing.T) {
 	_, err := application.New(config.Config{
-		Address: ":8080", Environment: "production", SessionSecret: strings.Repeat("s", 32),
+		Address: "127.0.0.1:8080", Environment: "production", SessionSecret: strings.Repeat("s", 32),
 		SessionIdleLifetime: time.Hour, SessionAbsoluteLifetime: 24 * time.Hour,
-	}, application.Dependencies{Sessions: session.NewMemoryStore(), RateLimits: ratelimit.NewMemoryStore(100)})
-	if err == nil || !strings.Contains(err.Error(), "atomic registration transaction is required") {
+		ApplicationURL: "https://example.test", PasswordResetTTL: 30 * time.Minute,
+		MailFrom: "no-reply@example.test", MailOutboxKey: make([]byte, 32),
+	}, application.Dependencies{DB: &sql.DB{}, Sessions: session.NewMemoryStore(), RateLimits: ratelimit.NewMemoryStore(100)})
+	if err != nil {
 		t.Fatalf("custom production stores error = %v", err)
 	}
 }

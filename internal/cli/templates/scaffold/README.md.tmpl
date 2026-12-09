@@ -40,11 +40,33 @@ GoForge never starts external services implicitly. The generated `.env`
 contains unique session/outbox secrets and retains `APP_ENV=production`, which
 keeps cookies HTTPS-only and rejects plaintext SMTP. For local plain-HTTP
 development, change `APP_ENV` to `local` and `APP_URL` to
-`http://localhost:8080` before running `forge dev`, `forge serve`, or the
-worker. Mailpit is available at `http://localhost:8025`. Never use
-`APP_ENV=local` in a
-deployed process because it disables secure cookies. Replace the local database
-URL, rotate both secrets, and configure TLS-protected SMTP before deployment.
+`http://localhost:8080` before running `forge dev` or `forge serve`.
+The local setting also permits the worker to use plaintext SMTP on loopback.
+The HTTP listener defaults to `127.0.0.1:8080` and Mailpit is available at
+`http://localhost:8025`.
+
+## Deployment
+
+Place the HTTP listener behind a reverse proxy that terminates HTTPS. Keep
+`APP_ENV=production`, set `APP_URL` to the browser-facing HTTPS origin, and
+disable direct client access to the application listener. `APP_URL` supplies
+public links, including password reset URLs. TLS is provided by the reverse
+proxy. When the proxy is in a separate container, set
+`APP_ALLOW_NON_LOOPBACK_BIND=true` and bind to the private container network.
+Publish only the proxy's HTTPS port.
+
+Use a dedicated PostgreSQL user and a verified TLS connection for remote
+PostgreSQL. Set `sslmode=verify-full` and the provider's trusted CA via
+`sslrootcert`, or use `sslrootcert=system` for a server using a system-trusted
+chain. Generated local development connects to loopback PostgreSQL without TLS.
+Rotate the session and outbox secrets for deployment and configure TLS-protected
+SMTP.
+
+`forge serve` and `forge dev` are for development. To allow development on a
+non-loopback interface, explicitly configure `FORGE_DEV_ALLOW_REMOTE=true`, a
+bind address, and the browser-facing `APP_URL`. The development proxy accepts
+that host and local listener addresses. Use a trusted private network or an
+HTTPS tunnel for remote development traffic.
 `forge dev` allows 20 seconds for graceful process-tree shutdown. If you
 increase the server or worker shutdown timeout beyond that default, export a
 longer `FORGE_DEV_SHUTDOWN_TIMEOUT` before starting the CLI; its Go duration
@@ -60,10 +82,9 @@ and authentication throttles use the direct network peer.
 `SESSION_ABSOLUTE_LIFETIME` is a non-sliding hard deadline; the absolute value
 must be at least the idle value. Keep application hosts and PostgreSQL on
 synchronized clocks because both enforce session deadlines.
-The default PostgreSQL session and rate-limit stores automatically share the
-atomic signup transaction. Replacing either store requires supplying an
-application-specific `RegistrationTransaction`; startup fails outside tests if
-no cross-store transaction coordinator is configured.
+Sign in after submitting registration. New and existing addresses get the same
+public registration response. The account insert enforces email uniqueness in
+PostgreSQL.
 
 Personal API tokens are managed by a signed-in user at `/settings/security` or
 through `GET`, `POST`, and `DELETE /auth/tokens`. Creation requires the current
@@ -270,8 +291,9 @@ directly when it is unavailable.
 
 Send `Content-Type: application/json` with JSON request bodies. Other media
 types receive 415 so browser forms cannot submit JSON authentication requests.
-Register a user with `POST /auth/register`, then use the returned session cookie
-with the authenticated resource endpoints. `PUT /auth/password` changes the
+Register a user with `POST /auth/register`. The request returns 202 for valid
+new and existing addresses. Call `POST /auth/login` to establish a session and
+use the session cookie with authenticated resource endpoints. `PUT /auth/password` changes the
 password while rotating the caller and revoking older sessions;
 `POST /auth/logout-all` signs out every session. The browser equivalents live
 at `/settings/security` and are CSRF protected. Successful login upgrades an

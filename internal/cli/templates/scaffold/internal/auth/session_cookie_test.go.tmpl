@@ -1,0 +1,41 @@
+package auth_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ShanilKoshitha/goforge/session"
+
+	"[[.Module]]/internal/auth"
+)
+
+func TestSessionCookieUsesSecureHostPrefixOutsideLocal(t *testing.T) {
+	for _, environment := range []string{"local", "production"} {
+		t.Run(environment, func(t *testing.T) {
+			manager, err := session.NewManager(session.NewMemoryStore(), []byte(strings.Repeat("s", 32)), auth.SessionCookie(environment), time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			current, err := manager.Load(t.Context(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewRecorder()
+			if err := manager.Save(t.Context(), response, current); err != nil {
+				t.Fatal(err)
+			}
+			cookie := response.Result().Cookies()[0]
+			name := "__Host-goforge_session"
+			if environment == "local" {
+				name = "goforge_session"
+			}
+			if cookie.Name != name || cookie.Secure != (environment != "local") || cookie.Domain != "" || cookie.Path != "/" || !cookie.HttpOnly {
+				t.Fatalf("unsafe session cookie attributes: %s", cookie.Name)
+			}
+		})
+	}
+}

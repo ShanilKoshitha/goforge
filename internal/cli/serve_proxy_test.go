@@ -55,6 +55,35 @@ func TestServeProxyRoutesWithoutRewritingRequestIdentity(t *testing.T) {
 	}
 }
 
+func TestDevelopmentHostGuardRunsBeforeApplicationAndReload(t *testing.T) {
+	calls := 0
+	handler := developmentHostGuard("127.0.0.1:8080", "dev.example.test:8443", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, authority := range []string{"127.0.0.1:8080", "localhost:8080", "[::1]:8080", "DEV.example.test:8443"} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Host = authority
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusNoContent {
+			t.Errorf("configured authority %q returned %d", authority, response.Code)
+		}
+	}
+	for _, authority := range []string{"example.test:8080", "localhost:8081", "dev.example.test", ""} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.Host = authority
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusMisdirectedRequest {
+			t.Errorf("unrecognized authority %q returned %d", authority, response.Code)
+		}
+	}
+	if calls != 4 {
+		t.Fatalf("application calls = %d, want 4", calls)
+	}
+}
+
 func TestServeProxyAtomicallySwapsBackend(t *testing.T) {
 	backend := func(name string) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
@@ -252,7 +281,7 @@ func TestServeProxyReportsAddressCollision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := startServeProxy(listener.Addr().String(), target)
+	proxy, err := startServeProxy(listener.Addr().String(), target, "")
 	if err == nil {
 		_ = proxy.Close(context.Background())
 		t.Fatal("proxy unexpectedly acquired occupied address")
@@ -291,7 +320,7 @@ func TestServeProxyCloseIsIdempotentAndCompletesServe(t *testing.T) {
 
 func TestServeProxyRejectsInvalidStartupTarget(t *testing.T) {
 	for _, target := range []*url.URL{nil, {}, {Scheme: "ftp", Host: "example.test"}, {Scheme: "http"}} {
-		if proxy, err := startServeProxy("127.0.0.1:0", target); err == nil {
+		if proxy, err := startServeProxy("127.0.0.1:0", target, ""); err == nil {
 			_ = proxy.Close(context.Background())
 			t.Fatalf("startServeProxy(%v) succeeded", target)
 		}
@@ -305,7 +334,7 @@ func TestServeProxyBoundsThePublicDevelopmentEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := startServeProxy("127.0.0.1:0", target)
+	proxy, err := startServeProxy("127.0.0.1:0", target, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +358,7 @@ func newTestServeProxy(t *testing.T, backend string) *serveProxy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := startServeProxy("127.0.0.1:0", target)
+	proxy, err := startServeProxy("127.0.0.1:0", target, "app.example.test:8080")
 	if err != nil {
 		t.Fatal(err)
 	}

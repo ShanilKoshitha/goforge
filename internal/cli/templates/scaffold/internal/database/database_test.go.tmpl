@@ -1,0 +1,22 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestStartupDatabaseErrorDoesNotExposeConnectionValues(t *testing.T) {
+	const private = "private-configuration-marker"
+	db, err := Open(context.Background(), "postgres://"+private+":password@localhost/db?invalid=%zz")
+	if db != nil || !errors.Is(err, ErrInvalidDatabaseURL) || strings.Contains(err.Error(), private) {
+		t.Fatalf("database startup error: db=%v err=%v", db != nil, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	db, err = Open(ctx, "postgres://user:password@localhost/db")
+	if db != nil || !errors.Is(err, ErrDatabaseUnavailable) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("database cancellation: db=%v err=%v", db != nil, err)
+	}
+}

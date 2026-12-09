@@ -1,5 +1,8 @@
 # Security policy
 
+For application hardening and runtime adoption, see the
+[security upgrade guide](docs/security-upgrade.md).
+
 GoForge is under active pre-1.0 development. Security fixes are applied to the
 current `main` branch; older development snapshots are not supported.
 

@@ -14,7 +14,8 @@ func TestHTTPConfigurationHasBoundedDefaultsAndRejectsInvalidLimits(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.RequestTimeout != 15*time.Second || settings.ReadTimeout != 30*time.Second ||
+	if settings.Address != "127.0.0.1:8080" || settings.AllowNonLoopbackBind ||
+		settings.RequestTimeout != 15*time.Second || settings.ReadTimeout != 30*time.Second ||
 		settings.WriteTimeout != 30*time.Second || settings.IdleTimeout != 2*time.Minute ||
 		settings.MaxHeaderBytes != 1<<20 || settings.SessionIdleLifetime != 2*time.Hour ||
 		settings.SessionAbsoluteLifetime != 24*time.Hour {
@@ -26,6 +27,59 @@ func TestHTTPConfigurationHasBoundedDefaultsAndRejectsInvalidLimits(t *testing.T
 	t.Setenv("APP_MAX_HEADER_BYTES", "1")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "APP_REQUEST_TIMEOUT") || !strings.Contains(err.Error(), "APP_MAX_HEADER_BYTES") {
 		t.Fatalf("invalid HTTP limits were not accumulated: %v", err)
+	}
+}
+
+func TestHTTPConfigurationRequiresExplicitNonLoopbackBinding(t *testing.T) {
+	setValidRecoveryConfiguration(t)
+	t.Setenv("DATABASE_URL", "postgres://127.0.0.1/application?sslmode=disable")
+	t.Setenv("SESSION_SECRET", strings.Repeat("s", 32))
+	t.Setenv("APP_ADDRESS", ":8080")
+	t.Setenv("APP_ALLOW_NON_LOOPBACK_BIND", "false")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "APP_ADDRESS") {
+		t.Fatalf("implicit non-loopback address accepted: %v", err)
+	}
+	t.Setenv("APP_ALLOW_NON_LOOPBACK_BIND", "true")
+	if settings, err := Load(); err != nil || settings.Address != ":8080" {
+		t.Fatalf("explicit non-loopback configuration returned %+v, %v", settings, err)
+	}
+}
+
+func TestDatabaseTransportChecksAllEffectiveEndpointsWithoutLeakingValues(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://user@127.0.0.1/application?sslmode=disable",
+		"postgres://user@db.example.test/application?sslmode=verify-full",
+	} {
+		if err := validateDatabaseTransport(dsn); err != nil {
+			t.Errorf("safe database transport rejected: %v", err)
+		}
+	}
+	for _, dsn := range []string{
+		"postgres://user:test-password@db.example.test/application",
+		"postgres://user:test-password@db.example.test/application?sslmode=require",
+		"postgres://user:test-password@127.0.0.1,db.example.test/application?sslmode=disable",
+		"postgres://user:test-password@db.example.test/application?sslmode=invalid",
+	} {
+		if err := validateDatabaseTransport(dsn); err == nil || !strings.Contains(err.Error(), "DATABASE_URL") ||
+			strings.Contains(err.Error(), "test-password") || strings.Contains(err.Error(), "db.example.test") {
+			t.Errorf("database configuration did not fail safely: %v", err)
+		}
+	}
+}
+
+func TestDatabaseLoadersRejectUnverifiedRemoteTransport(t *testing.T) {
+	setValidRecoveryConfiguration(t)
+	setValidWorkerMailConfiguration(t)
+	t.Setenv("SESSION_SECRET", strings.Repeat("s", 32))
+	t.Setenv("DATABASE_URL", "postgres://user@db.example.test/application?sslmode=disable")
+	_, httpErr := Load()
+	_, databaseErr := LoadDatabase()
+	_, schedulerErr := LoadScheduler()
+	_, workerErr := LoadWorker()
+	for _, err := range []error{httpErr, databaseErr, schedulerErr, workerErr} {
+		if err == nil || !strings.Contains(err.Error(), "sslmode=verify-full") {
+			t.Errorf("loader accepted unverified remote database or hid relevant setting: %v", err)
+		}
 	}
 }
 

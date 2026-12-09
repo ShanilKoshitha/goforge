@@ -62,7 +62,7 @@ func newApp(config Config) *App {
 func normalizeConfig(config Config) Config {
 	config.Address = strings.TrimSpace(config.Address)
 	if config.Address == "" {
-		config.Address = ":8080"
+		config.Address = "127.0.0.1:8080"
 	}
 	if config.ShutdownTimeout <= 0 {
 		config.ShutdownTimeout = 10 * time.Second

@@ -34,9 +34,9 @@ type serveProxy struct {
 	closeErr  error
 }
 
-// startServeProxy starts a reverse proxy on address. Only the target origin is
-// used; the incoming Host, path, and query remain the application's request.
-func startServeProxy(address string, target *url.URL) (*serveProxy, error) {
+// startServeProxy starts a reverse proxy on address. Requests from the
+// configured browser origin or local listener keep their Host, path, and query.
+func startServeProxy(address string, target *url.URL, applicationHost string) (*serveProxy, error) {
 	if strings.TrimSpace(address) == "" {
 		return nil, errors.New("serve proxy address is required")
 	}
@@ -65,7 +65,7 @@ func startServeProxy(address string, target *url.URL) (*serveProxy, error) {
 		ModifyResponse: reload.ModifyResponse,
 	}
 	proxy.server = &http.Server{
-		Handler:           reload.Handler(reverse),
+		Handler:           developmentHostGuard(proxy.address, applicationHost, reload.Handler(reverse)),
 		ReadHeaderTimeout: serveProxyReadHeaderTimeout,
 		IdleTimeout:       serveProxyIdleTimeout,
 		MaxHeaderBytes:    serveProxyMaxHeaderBytes,
@@ -79,6 +79,30 @@ func startServeProxy(address string, target *url.URL) (*serveProxy, error) {
 		close(proxy.done)
 	}()
 	return proxy, nil
+}
+
+func developmentHostGuard(address, applicationHost string, next http.Handler) http.Handler {
+	_, listenerPort, _ := net.SplitHostPort(address)
+	return http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Host != "" && (strings.EqualFold(request.Host, applicationHost) ||
+			strings.EqualFold(request.Host, address) || isLocalDevelopmentHost(request.Host, listenerPort)) {
+			next.ServeHTTP(response, request)
+			return
+		}
+		response.Header().Set("Cache-Control", "no-store")
+		http.Error(response, "unrecognized development host", http.StatusMisdirectedRequest)
+	})
+}
+
+func isLocalDevelopmentHost(authority, listenerPort string) bool {
+	host, port, err := net.SplitHostPort(authority)
+	if err != nil {
+		host, port = authority, "80"
+		if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+			host = host[1 : len(host)-1]
+		}
+	}
+	return port == listenerPort && (strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback())
 }
 
 func (proxy *serveProxy) rewrite(request *httputil.ProxyRequest) {

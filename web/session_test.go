@@ -354,7 +354,10 @@ func TestInvalidateRemovesSessionWithoutWritingDeletionCookie(t *testing.T) {
 }
 
 func TestRedirectRequiresAbsoluteApplicationPath(t *testing.T) {
-	for _, location := range []string{"https://evil.example/path", "//evil.example/path", `/\\evil.example/path`, "relative/path"} {
+	for _, location := range []string{
+		"https://evil.example/path", "//evil.example/path", `/\\evil.example/path`, "relative/path",
+		"/%2F", "/app/reports\\archive", "/app/reports%5carchive",
+	} {
 		t.Run(location, func(t *testing.T) {
 			ctx := &httpx.Context{Response: httptest.NewRecorder(), Request: httptest.NewRequest(http.MethodPost, "/", nil)}
 			if err := web.Redirect(ctx, location); err == nil {
@@ -364,10 +367,10 @@ func TestRedirectRequiresAbsoluteApplicationPath(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	ctx := &httpx.Context{Response: response, Request: httptest.NewRequest(http.MethodPost, "/", nil)}
-	if err := web.Redirect(ctx, "/app/issues?notice=saved"); err != nil {
+	if err := web.Redirect(ctx, "/app//reports/../issues/?notice=saved&filter=%5c"); err != nil {
 		t.Fatal(err)
 	}
-	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/app/issues?notice=saved" {
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/app/issues/?notice=saved&filter=%5c" {
 		t.Fatalf("local redirect = %d %q", response.Code, response.Header().Get("Location"))
 	}
 }

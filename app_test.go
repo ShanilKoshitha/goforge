@@ -60,8 +60,8 @@ func (server *lifecycleServerStub) finish(err error) {
 func TestNewNormalizesLifecycleConfig(t *testing.T) {
 	app := New(Config{Address: " \t", ShutdownTimeout: -time.Second})
 
-	if app.config.Address != ":8080" {
-		t.Fatalf("Address = %q, want %q", app.config.Address, ":8080")
+	if app.config.Address != "127.0.0.1:8080" {
+		t.Fatalf("Address = %q, want %q", app.config.Address, "127.0.0.1:8080")
 	}
 	if app.config.ShutdownTimeout != 10*time.Second {
 		t.Fatalf("ShutdownTimeout = %s, want %s", app.config.ShutdownTimeout, 10*time.Second)

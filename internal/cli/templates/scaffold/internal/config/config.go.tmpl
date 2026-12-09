@@ -1,21 +1,25 @@
 package config
 
 import (
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
 	"net/mail"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	forgeconfig "github.com/ShanilKoshitha/goforge/config"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Config struct {
 	Environment             string
 	Address                 string
+	AllowNonLoopbackBind    bool
 	ShutdownTimeout         time.Duration
 	RequestTimeout          time.Duration
 	ReadHeaderTimeout       time.Duration
@@ -42,7 +46,8 @@ func Load() (Config, error) {
 	}
 	settings := Config{
 		Environment:             environment.String("APP_ENV", "production"),
-		Address:                 environment.String("APP_ADDRESS", ":8080"),
+		Address:                 environment.String("APP_ADDRESS", "127.0.0.1:8080"),
+		AllowNonLoopbackBind:    environment.Bool("APP_ALLOW_NON_LOOPBACK_BIND", false),
 		ShutdownTimeout:         environment.Duration("APP_SHUTDOWN_TIMEOUT", 10*time.Second),
 		RequestTimeout:          environment.Duration("APP_REQUEST_TIMEOUT", 15*time.Second),
 		ReadHeaderTimeout:       environment.Duration("APP_READ_HEADER_TIMEOUT", 5*time.Second),
@@ -61,11 +66,14 @@ func Load() (Config, error) {
 		MailFrom:                environment.Required("MAIL_FROM"),
 	}
 	settings.MailOutboxKey, err = decodeOutboxKey(environment.Required("MAIL_OUTBOX_KEY"))
-	return settings, errors.Join(environment.Err(), err, settings.validate())
+	return settings, errors.Join(environment.Err(), err, settings.validate(), validateDatabaseTransport(settings.DatabaseURL))
 }
 
 func (settings Config) validate() error {
 	var problems []error
+	if err := validateHTTPAddress(settings.Address, settings.AllowNonLoopbackBind); err != nil {
+		problems = append(problems, err)
+	}
 	for _, value := range []struct {
 		name     string
 		duration time.Duration
@@ -111,10 +119,49 @@ func (settings Config) validate() error {
 	return errors.Join(problems...)
 }
 
+func validateHTTPAddress(address string, allowNonLoopback bool) error {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return errors.New("APP_ADDRESS must contain a host and numeric port")
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return errors.New("APP_ADDRESS must contain a host and numeric port")
+	}
+	if !allowNonLoopback && !net.ParseIP(host).IsLoopback() {
+		return errors.New("APP_ADDRESS must use a loopback IP unless APP_ALLOW_NON_LOOPBACK_BIND is enabled behind a trusted TLS proxy")
+	}
+	return nil
+}
+
+func validateDatabaseTransport(value string) error {
+	if value == "" {
+		return nil // The configuration reader reports missing DATABASE_URL.
+	}
+	settings, err := pgconn.ParseConfig(value)
+	if err != nil {
+		return errors.New("DATABASE_URL must be a valid PostgreSQL connection string with usable TLS settings")
+	}
+	if !secureDatabaseEndpoint(settings.Host, settings.Port, settings.TLSConfig) {
+		return errors.New("DATABASE_URL remote PostgreSQL connections require sslmode=verify-full")
+	}
+	for _, fallback := range settings.Fallbacks {
+		if !secureDatabaseEndpoint(fallback.Host, fallback.Port, fallback.TLSConfig) {
+			return errors.New("DATABASE_URL remote PostgreSQL connections require sslmode=verify-full")
+		}
+	}
+	return nil
+}
+
+func secureDatabaseEndpoint(host string, port uint16, transport *tls.Config) bool {
+	network, _ := pgconn.NetworkAddress(host, port)
+	return network == "unix" || loopbackHost(host) ||
+		(transport != nil && !transport.InsecureSkipVerify && transport.ServerName != "")
+}
+
 func validateApplicationURL(value, environment string) error {
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") ||
-		parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
+		parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return errors.New("APP_URL must be an absolute HTTP(S) origin without credentials, path, query, or fragment")
 	}
 	if parsed.Scheme != "https" && environment != "local" {
@@ -134,7 +181,7 @@ func LoadDatabase() (DatabaseConfig, error) {
 		return DatabaseConfig{}, err
 	}
 	settings := DatabaseConfig{DatabaseURL: environment.Required("DATABASE_URL")}
-	return settings, environment.Err()
+	return settings, errors.Join(environment.Err(), validateDatabaseTransport(settings.DatabaseURL))
 }
 
 type SchedulerConfig struct {
@@ -154,7 +201,7 @@ func LoadScheduler() (SchedulerConfig, error) {
 		SchedulePollInterval:     environment.Duration("SCHEDULE_POLL_INTERVAL", 15*time.Second),
 		ScheduleOperationTimeout: environment.Duration("SCHEDULE_OP_TIMEOUT", 5*time.Second),
 	}
-	return settings, errors.Join(environment.Err(), settings.validate())
+	return settings, errors.Join(environment.Err(), settings.validate(), validateDatabaseTransport(settings.DatabaseURL))
 }
 
 func (settings SchedulerConfig) validate() error {
@@ -213,7 +260,7 @@ func LoadWorker() (WorkerConfig, error) {
 		MailSMTPTimeout:        environment.Duration("MAIL_SMTP_TIMEOUT", 10*time.Second),
 	}
 	settings.MailOutboxKey, err = decodeOutboxKey(environment.Required("MAIL_OUTBOX_KEY"))
-	return settings, errors.Join(environment.Err(), err, settings.validate())
+	return settings, errors.Join(environment.Err(), err, settings.validate(), validateDatabaseTransport(settings.DatabaseURL))
 }
 
 func (settings WorkerConfig) validate() error {

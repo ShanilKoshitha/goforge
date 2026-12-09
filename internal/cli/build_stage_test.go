@@ -73,13 +73,28 @@ func TestStageProjectSourceDoesNotFollowUnrelatedSymlink(t *testing.T) {
 	}
 }
 
-func TestStageProjectSourceHonorsCancellation(t *testing.T) {
+func TestStageProjectSourceCleansUpAfterError(t *testing.T) {
 	root := t.TempDir()
-	writeStageFile(t, root, "main.go", "package main\n")
+	stagingParent := t.TempDir()
+	t.Setenv("TMPDIR", stagingParent)
+	t.Setenv("TMP", stagingParent)
+	t.Setenv("TEMP", stagingParent)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := stageProjectSource(ctx, root); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled staging error = %v", err)
+	}
+	missingRoot := filepath.Join(root, "missing")
+	if _, err := stageProjectSource(context.Background(), missingRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing source staging error = %v", err)
+	}
+	entries, err := os.ReadDir(stagingParent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed staging left %d temporary directories", len(entries))
 	}
 }
 

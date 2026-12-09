@@ -1642,3 +1642,30 @@ Use repository Markdown for the documentation so readers can follow it in
 GitHub or a local checkout. Keep command contracts in the CLI reference and
 historical changes in the release history. The scorecard and milestone documents
 continue to record acceptance evidence.
+
+## D053 — Harden new applications and verify the supported Go baseline
+
+**Status** — implemented on the security branch, pending runtime publication.
+
+Use Go 1.26.12 for the framework, generated modules, and release checks. Scan the
+framework, a generated app linked to the checkout, and the public-runtime
+scaffold. Require verified PostgreSQL TLS for remote hosts and keep the default
+HTTP origin private behind HTTPS termination. Keep the loopback development
+workflow available with explicit origin and trusted proxy configuration.
+
+Limit pre-authentication browser session creation before database work and
+coalesce readiness probes per process. Keep the durable limit on requests by
+source and scope login attempts to both the source and the normalized account.
+Users register and then sign in separately. New and duplicate sign-ups return the
+same public response and consume the same attempt budget. Email-ownership
+verification remains a separate enrollment policy.
+
+Use a separate, host-scoped production session name. When applying the scaffold
+changes to an existing app, users sign in again. Existing projects also own
+their dependency pins, deployment settings, and auth code. Update and rebuild
+them explicitly.
+
+Keep the accepted public format-17 runtime and its verified sums until the
+fixed runtime is published. Use `forge new --replace` when qualifying the full
+security branch. Publish the fixed runtime, then adopt its immutable checksum
+and repeat the public no-replace checks before releasing a hardened scaffold.

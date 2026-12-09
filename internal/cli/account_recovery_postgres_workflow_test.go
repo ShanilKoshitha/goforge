@@ -160,9 +160,15 @@ func TestGeneratedAccountRecoveryPostgresWorkflow(t *testing.T) {
 		{clientWithCookies(t), "Job Failure User", failureEmails[2]},
 	} {
 		body := fmt.Sprintf(`{"name":%q,"email":%q,"password":%q,"password_confirmation":%q}`, registration.name, registration.email, oldPassword, oldPassword)
-		response := recoveryAcceptanceMustJSON(t, registration.client, http.MethodPost, baseURL+"/auth/register", body, fmt.Sprintf("203.0.113.%d", index+1))
-		if response.Status != http.StatusCreated {
+		source := fmt.Sprintf("203.0.113.%d", index+1)
+		response := recoveryAcceptanceMustJSON(t, registration.client, http.MethodPost, baseURL+"/auth/register", body, source)
+		if response.Status != http.StatusAccepted {
 			t.Fatalf("register recovery user %d: %d: %s", index+1, response.Status, response.Body)
+		}
+		login := fmt.Sprintf(`{"email":%q,"password":%q}`, registration.email, oldPassword)
+		response = recoveryAcceptanceMustJSON(t, registration.client, http.MethodPost, baseURL+"/auth/login", login, source)
+		if response.Status != http.StatusOK {
+			t.Fatalf("sign in recovery user %d: %d: %s", index+1, response.Status, response.Body)
 		}
 	}
 	if response := recoveryAcceptanceMustJSON(t, knownSession, http.MethodGet, baseURL+"/auth/me", "", "203.0.113.10"); response.Status != http.StatusOK {

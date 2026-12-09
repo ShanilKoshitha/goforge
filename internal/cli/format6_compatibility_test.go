@@ -29,10 +29,7 @@ func TestFormat6ApplicationRemainsCompatible(t *testing.T) {
 		"GOMODCACHE="+filepath.Join(root, ".cache", "go-mod"),
 		"GOWORK=off",
 	)
-	replacement := "-replace=github.com/ShanilKoshitha/goforge=" + root
-	if output, err := generatedCommand(directory, environment, "go", "mod", "edit", replacement); err != nil {
-		t.Fatalf("point compatibility fixture at current framework: %v\n%s", err, output)
-	}
+	pointFormat6FixtureAtCheckout(t, directory, root, environment)
 
 	t.Chdir(directory)
 	var output bytes.Buffer
@@ -92,6 +89,20 @@ func TestFormat6ApplicationRemainsCompatible(t *testing.T) {
 	}
 	if _, err := os.Stat(workflowBuildDestination()); err != nil {
 		t.Fatalf("forge build did not publish format-6 server: %v", err)
+	}
+}
+
+func pointFormat6FixtureAtCheckout(t *testing.T, directory, root string, environment []string) {
+	t.Helper()
+	replacement := "-replace=github.com/ShanilKoshitha/goforge=" + root
+	if output, err := generatedCommand(directory, environment, "go", "mod", "edit", replacement); err != nil {
+		t.Fatalf("point compatibility fixture at current framework: %v\n%s", err, output)
+	}
+	// The copied fixture deliberately replaces its historical runtime with the
+	// checkout. Normalize the copied dependency graph to the checkout's Go
+	// minimum before exercising the compatibility commands in readonly mode.
+	if output, err := generatedCommand(directory, environment, "go", "mod", "tidy"); err != nil {
+		t.Fatalf("tidy compatibility fixture against current framework: %v\n%s", err, output)
 	}
 }
 

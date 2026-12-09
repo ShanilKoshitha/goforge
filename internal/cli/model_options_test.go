@@ -308,10 +308,7 @@ func TestTypedMakeModelRemainsCompatibleWithFrozenFormat6(t *testing.T) {
 		"GOMODCACHE="+filepath.Join(root, ".cache", "go-mod"),
 		"GOWORK=off",
 	)
-	replacement := "-replace=github.com/ShanilKoshitha/goforge=" + root
-	if output, err := generatedCommand(directory, environment, "go", "mod", "edit", replacement); err != nil {
-		t.Fatalf("point compatibility fixture at current framework: %v\n%s", err, output)
-	}
+	pointFormat6FixtureAtCheckout(t, directory, root, environment)
 	t.Chdir(directory)
 	var output bytes.Buffer
 	if err := Run([]string{"views:compile"}, &output, &output); err != nil {

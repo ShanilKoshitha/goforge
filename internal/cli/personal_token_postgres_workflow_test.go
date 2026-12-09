@@ -606,8 +606,13 @@ func personalTokenAcceptanceRegister(t *testing.T, client *http.Client, baseURL,
 	t.Helper()
 	body := fmt.Sprintf(`{"name":%q,"email":%q,"password":%q,"password_confirmation":%q}`, name, email, password, password)
 	response := personalTokenAcceptanceMustRequest(t, client, http.MethodPost, baseURL+"/auth/register", body, nil)
-	if response.Status != http.StatusCreated {
-		t.Fatalf("register %s: status=%d, want 201", name, response.Status)
+	if response.Status != http.StatusAccepted {
+		t.Fatalf("register %s: status=%d, want 202", name, response.Status)
+	}
+	login := fmt.Sprintf(`{"email":%q,"password":%q}`, email, password)
+	response = personalTokenAcceptanceMustRequest(t, client, http.MethodPost, baseURL+"/auth/login", login, nil)
+	if response.Status != http.StatusOK {
+		t.Fatalf("sign in %s: status=%d, want 200", name, response.Status)
 	}
 }
 

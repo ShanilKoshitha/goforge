@@ -301,29 +301,29 @@ func TestGeneratedPostgresWorkflow(t *testing.T) {
 	}
 	defer db.Close()
 	if _, err := db.Exec("ALTER TABLE sessions ADD CONSTRAINT reject_registration_sessions CHECK (false) NOT VALID"); err != nil {
-		t.Fatalf("install registration rollback probe: %v", err)
+		t.Fatalf("prevent session creation during registration: %v", err)
 	}
-	rollbackEmail := fmt.Sprintf("rollback-%d@example.com", time.Now().UnixNano())
+	registrationEmail := fmt.Sprintf("registration-%d@example.com", time.Now().UnixNano())
 	response, body := requestJSON(t, plainClient, http.MethodPost, baseURL+"/auth/register",
-		fmt.Sprintf(`{"name":"Rollback","email":%q,"password":"a secure passphrase","password_confirmation":"a secure passphrase"}`, rollbackEmail))
-	if response.StatusCode != http.StatusInternalServerError {
-		t.Fatalf("forced session failure: expected 500, got %d: %s", response.StatusCode, body)
+		fmt.Sprintf(`{"name":"Registration","email":%q,"password":"a secure passphrase","password_confirmation":"a secure passphrase"}`, registrationEmail))
+	if response.StatusCode != http.StatusAccepted || len(response.Cookies()) != 0 {
+		t.Fatalf("registration created a session or failed: %d: %s", response.StatusCode, body)
 	}
-	var rollbackUsers, rollbackLimit int
-	if err := db.QueryRow("SELECT COUNT(*) FROM users WHERE email = $1", rollbackEmail).Scan(&rollbackUsers); err != nil {
+	var registeredUsers, registrationAttempts int
+	if err := db.QueryRow("SELECT COUNT(*) FROM users WHERE email = $1", registrationEmail).Scan(&registeredUsers); err != nil {
 		t.Fatal(err)
 	}
-	limitKey := ratelimit.Key("auth-account-register", rollbackEmail)
-	if err := db.QueryRow("SELECT COUNT(*) FROM goforge_rate_limits WHERE key = $1", limitKey).Scan(&rollbackLimit); err != nil {
+	limitKey := ratelimit.Key("auth-account-register", registrationEmail)
+	if err := db.QueryRow("SELECT attempts FROM goforge_rate_limits WHERE key = $1", limitKey).Scan(&registrationAttempts); err != nil {
 		t.Fatal(err)
 	}
-	if rollbackUsers != 0 || rollbackLimit != 1 {
-		t.Fatalf("registration transaction rollback: users=%d account_limit_rows=%d, want 0/1", rollbackUsers, rollbackLimit)
+	if registeredUsers != 1 || registrationAttempts != 1 {
+		t.Fatalf("registration persistence: users=%d attempts=%d, want 1/1", registeredUsers, registrationAttempts)
 	}
 	if _, err := db.Exec("ALTER TABLE sessions DROP CONSTRAINT reject_registration_sessions"); err != nil {
-		t.Fatalf("remove registration rollback probe: %v", err)
+		t.Fatalf("remove registration session constraint: %v", err)
 	}
-	t.Log("registration account, limiter reset, and session persistence are atomic")
+	t.Log("registration consumes an attempt and creates an account without issuing a session")
 
 	response, body = requestJSON(t, plainClient, http.MethodGet, baseURL+"/issues", "")
 	if response.StatusCode != http.StatusUnauthorized {
@@ -334,8 +334,15 @@ func TestGeneratedPostgresWorkflow(t *testing.T) {
 	stamp := time.Now().UnixNano()
 	response, body = requestJSON(t, first, http.MethodPost, baseURL+"/auth/register",
 		fmt.Sprintf(`{"name":"Ada","email":"ada-%d@example.com","password":"a secure passphrase","password_confirmation":"a secure passphrase"}`, stamp))
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("register first user: expected 201, got %d: %s", response.StatusCode, body)
+	if response.StatusCode != http.StatusAccepted || len(response.Cookies()) != 0 {
+		t.Fatalf("register first user: expected 202 without a cookie, got %d: %s", response.StatusCode, body)
+	}
+	registrationBody := body
+	firstEmail := fmt.Sprintf("ada-%d@example.com", stamp)
+	response, body = requestJSON(t, first, http.MethodPost, baseURL+"/auth/login",
+		fmt.Sprintf(`{"email":%q,"password":"a secure passphrase"}`, firstEmail))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("sign in after registration: got %d: %s", response.StatusCode, body)
 	}
 	if output, err := generatedCommand(directory, environment, "go", "run", "./.forge/acceptance_db.go", "count-expired-sessions"); err != nil || strings.TrimSpace(output) != "0" {
 		t.Fatalf("bounded opportunistic session pruning failed: %v\n%s", err, output)
@@ -389,15 +396,20 @@ func TestGeneratedPostgresWorkflow(t *testing.T) {
 	duplicate := clientWithCookies(t)
 	response, body = requestJSON(t, duplicate, http.MethodPost, baseURL+"/auth/register",
 		fmt.Sprintf(`{"name":"Duplicate","email":"ada-%d@example.com","password":"a secure passphrase","password_confirmation":"a secure passphrase"}`, stamp))
-	if response.StatusCode != http.StatusConflict || !strings.Contains(body, "email already registered") {
-		t.Fatalf("duplicate registration: expected useful 409, got %d: %s", response.StatusCode, body)
+	if response.StatusCode != http.StatusAccepted || body != registrationBody || len(response.Cookies()) != 0 {
+		t.Fatalf("duplicate registration exposed a distinct response: %d: %s", response.StatusCode, body)
 	}
 
 	second := clientWithCookies(t)
 	response, body = requestJSON(t, second, http.MethodPost, baseURL+"/auth/register",
 		fmt.Sprintf(`{"name":"Grace","email":"grace-%d@example.com","password":"another secure passphrase","password_confirmation":"another secure passphrase"}`, stamp))
-	if response.StatusCode != http.StatusCreated {
-		t.Fatalf("register second user: expected 201, got %d: %s", response.StatusCode, body)
+	if response.StatusCode != http.StatusAccepted || body != registrationBody || len(response.Cookies()) != 0 {
+		t.Fatalf("register second user: expected the same generic 202 response, got %d: %s", response.StatusCode, body)
+	}
+	response, body = requestJSON(t, second, http.MethodPost, baseURL+"/auth/login",
+		fmt.Sprintf(`{"email":"grace-%d@example.com","password":"another secure passphrase"}`, stamp))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("sign in second user: got %d: %s", response.StatusCode, body)
 	}
 	response, body = requestJSON(t, second, http.MethodGet, issueURL, "")
 	if response.StatusCode != http.StatusNotFound {
@@ -434,7 +446,6 @@ func TestGeneratedPostgresWorkflow(t *testing.T) {
 	if response.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("session survived logout: expected 401, got %d: %s", response.StatusCode, body)
 	}
-	firstEmail := fmt.Sprintf("ada-%d@example.com", stamp)
 	if output, err := generatedCommand(directory, environment, "go", "run", "./.forge/acceptance_db.go", "weaken-password", firstEmail, "a secure passphrase"); err != nil {
 		t.Fatalf("seed weak password hash: %v\n%s", err, output)
 	}
@@ -483,11 +494,25 @@ func TestGeneratedPostgresWorkflow(t *testing.T) {
 	response, body = requestBrowser(t, browser, http.MethodPost, baseURL+"/register", url.Values{
 		"_token": {csrfToken}, "name": {"Browser User"}, "email": {fmt.Sprintf("browser-%d@example.com", stamp)}, "password": {"a browser passphrase"}, "password_confirmation": {"a browser passphrase"},
 	})
-	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/app" {
-		t.Fatalf("browser registration: expected 303 /app, got %d %q: %s", response.StatusCode, response.Header.Get("Location"), body)
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/login" {
+		t.Fatalf("browser registration: expected 303 /login, got %d %q: %s", response.StatusCode, response.Header.Get("Location"), body)
 	}
 	response, body = requestBrowser(t, browser, http.MethodGet, baseURL+"/app", nil)
-	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Welcome, Browser User") || !strings.Contains(body, "Welcome to GoForge.") {
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/login" {
+		t.Fatalf("browser registration unexpectedly authenticated the session: %d %q", response.StatusCode, response.Header.Get("Location"))
+	}
+	response, body = requestBrowser(t, browser, http.MethodGet, baseURL+"/login", nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("browser login form after registration: %d: %s", response.StatusCode, body)
+	}
+	response, body = requestBrowser(t, browser, http.MethodPost, baseURL+"/login", url.Values{
+		"_token": {browserCSRF(t, body)}, "email": {fmt.Sprintf("browser-%d@example.com", stamp)}, "password": {"a browser passphrase"},
+	})
+	if response.StatusCode != http.StatusSeeOther || response.Header.Get("Location") != "/app" {
+		t.Fatalf("browser login after registration: %d %q: %s", response.StatusCode, response.Header.Get("Location"), body)
+	}
+	response, body = requestBrowser(t, browser, http.MethodGet, baseURL+"/app", nil)
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "Welcome, Browser User") || !strings.Contains(body, "Welcome back.") {
 		t.Fatalf("browser dashboard: %d: %s", response.StatusCode, body)
 	}
 	response, body = requestBrowser(t, browser, http.MethodGet, baseURL+"/settings/security", nil)
@@ -810,6 +835,11 @@ func TestGeneratedPostgresWorkflow(t *testing.T) {
 	response, body = requestJSONFrom(t, plainClient, "http://"+restartedAddress+"/auth/login", badLogin, "203.0.113.10")
 	if response.StatusCode != http.StatusTooManyRequests || response.Header.Get("Retry-After") == "" || strings.Contains(body, "203.0.113.10") {
 		t.Fatalf("shared restarted account throttle: expected safe 429 with Retry-After, got %d retry=%q: %s", response.StatusCode, response.Header.Get("Retry-After"), body)
+	}
+	response, body = requestJSONFrom(t, clientWithCookies(t), "http://"+restartedAddress+"/auth/login",
+		fmt.Sprintf(`{"email":%q,"password":%q}`, firstEmail, processReplacementPassword), "203.0.113.11")
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("a different trusted source could not sign in: %d: %s", response.StatusCode, body)
 	}
 	if output, err := generatedCommand(directory, environment, "go", "run", "./.forge/acceptance_db.go", "clear-rate-limits"); err != nil {
 		t.Fatalf("clear rate limits between shared-store scenarios: %v\n%s", err, output)

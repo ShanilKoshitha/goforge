@@ -1,0 +1,80 @@
+package routes_test
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ShanilKoshitha/goforge/httpx"
+	"github.com/ShanilKoshitha/goforge/security/ratelimit"
+	"github.com/ShanilKoshitha/goforge/session"
+
+	"[[.Module]]/internal/config"
+	appassets "[[.Module]]/resources/assets"
+	views "[[.Module]]/resources/views"
+	"[[.Module]]/routes"
+)
+
+type countedSessionStore struct {
+	session.Store
+	creates int
+}
+
+func (store *countedSessionStore) Create(ctx context.Context, id string, data []byte, expiresAt time.Time) error {
+	store.creates++
+	return store.Store.Create(ctx, id, data, expiresAt)
+}
+
+func TestAnonymousFormAdmissionPrecedesSessionCreation(t *testing.T) {
+	renderer, err := views.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assets, err := appassets.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &countedSessionStore{Store: session.NewMemoryStore()}
+	router := httpx.NewRouter()
+	err = routes.Register(router, renderer, assets, &sql.DB{}, store, ratelimit.NewMemoryStore(20), config.Config{
+		Environment: "local", SessionSecret: strings.Repeat("s", 32), SessionIdleLifetime: time.Hour,
+		SessionAbsoluteLifetime: 24 * time.Hour,
+	}, passwordRecoveryStub{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	form := func(address, path string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.RemoteAddr = address
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		return response
+	}
+	for attempt := 1; attempt <= 30; attempt++ {
+		if response := form("192.0.2.1:15000", "/login"); response.Code != http.StatusOK {
+			t.Fatalf("initial form %d: status=%d", attempt, response.Code)
+		}
+	}
+	response := form("192.0.2.1:15001", "/reset-password")
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Set-Cookie") != "" || store.creates != 30 {
+		t.Fatalf("source limit: status=%d, created=%d", response.Code, store.creates)
+	}
+	assertPasswordRecoveryPrivacy(t, response)
+
+	for source := 1; source <= 210; source++ {
+		address := fmt.Sprintf("198.51.100.%d:15000", source)
+		if response := form(address, "/register"); response.Code != http.StatusOK {
+			t.Fatalf("form %d: status=%d", source, response.Code)
+		}
+	}
+	response = form("203.0.113.1:15000", "/forgot-password")
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Set-Cookie") != "" || store.creates != 240 {
+		t.Fatalf("aggregate limit: status=%d, created=%d", response.Code, store.creates)
+	}
+	assertPasswordRecoveryPrivacy(t, response)
+}

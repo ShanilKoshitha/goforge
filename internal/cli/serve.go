@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -101,7 +102,7 @@ func runProjectServe(
 	if err != nil {
 		return err
 	}
-	publicAddress, err := developmentPublicAddress()
+	public, err := loadDevelopmentPublicSettings()
 	if err != nil {
 		return err
 	}
@@ -136,10 +137,10 @@ func runProjectServe(
 		},
 		generation: tracker.Generation,
 		build: func(buildContext context.Context) (*developmentBuild, error) {
-			if address, addressErr := developmentPublicAddress(); addressErr != nil {
-				return nil, addressErr
-			} else if address != publicAddress {
-				return nil, fmt.Errorf("APP_ADDRESS changed from %q to %q; restart forge serve to move the public listener", publicAddress, address)
+			if current, settingsErr := loadDevelopmentPublicSettings(); settingsErr != nil {
+				return nil, settingsErr
+			} else if current != public {
+				return nil, errors.New("development listener or origin changed; restart forge serve to apply APP_ADDRESS and APP_URL")
 			}
 			name := fmt.Sprintf("server-%06d", generation.Add(1))
 			if runtime.GOOS == "windows" {
@@ -172,9 +173,9 @@ func runProjectServe(
 			return startDevelopmentCandidate(startContext, binary, stdout, stderr, processTreeGrace)
 		},
 		startProxy: func(address string, target *url.URL) (developmentProxy, error) {
-			return startServeProxy(address, target)
+			return startServeProxy(address, target, public.applicationHost)
 		},
-		publicAddress: publicAddress,
+		publicAddress: public.address,
 		stdout:        stdout,
 		stderr:        stderr,
 	}
@@ -1198,16 +1199,62 @@ func developmentProcessExitError(message string, err error) error {
 	return fmt.Errorf("%s: %w", message, err)
 }
 
-func developmentPublicAddress() (string, error) {
+type developmentPublicSettings struct {
+	address         string
+	applicationHost string
+}
+
+func loadDevelopmentPublicSettings() (developmentPublicSettings, error) {
 	reader := forgeconfig.FromEnvironment()
 	if err := reader.LoadFile(".env"); err != nil {
-		return "", err
+		return developmentPublicSettings{}, err
 	}
-	address := strings.TrimSpace(reader.String("APP_ADDRESS", ":8080"))
-	if address == "" {
-		return "", errors.New("APP_ADDRESS must not be empty")
+	return readDevelopmentPublicSettings(reader)
+}
+
+func readDevelopmentPublicSettings(reader *forgeconfig.Reader) (developmentPublicSettings, error) {
+	address := strings.TrimSpace(reader.String("APP_ADDRESS", "127.0.0.1:8080"))
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return developmentPublicSettings{}, errors.New("APP_ADDRESS must contain a host and numeric port")
 	}
-	return address, nil
+	portNumber, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return developmentPublicSettings{}, errors.New("APP_ADDRESS must contain a host and numeric port")
+	}
+	allowRemote := reader.Bool("FORGE_DEV_ALLOW_REMOTE", false)
+	if err := reader.Err(); err != nil {
+		return developmentPublicSettings{}, err
+	}
+	ip := net.ParseIP(host)
+	if strings.EqualFold(host, "localhost") || (!allowRemote && (host == "" || ip.IsUnspecified())) {
+		// Older scaffolds ship with a wildcard listener. Keep that workflow local
+		// unless an operator explicitly enables remote development.
+		host = "127.0.0.1"
+	}
+	local := net.ParseIP(host).IsLoopback()
+	if !local && !allowRemote {
+		return developmentPublicSettings{}, errors.New("non-loopback development binding requires FORGE_DEV_ALLOW_REMOTE=true")
+	}
+	settings := developmentPublicSettings{address: net.JoinHostPort(host, strconv.FormatUint(portNumber, 10))}
+	if value := reader.String("APP_URL", ""); value != "" {
+		origin, err := url.Parse(value)
+		if err != nil || origin.Hostname() == "" || (origin.Scheme != "http" && origin.Scheme != "https") ||
+			origin.User != nil || origin.ForceQuery || origin.RawQuery != "" || origin.Fragment != "" ||
+			(origin.EscapedPath() != "" && origin.EscapedPath() != "/") {
+			return developmentPublicSettings{}, errors.New("APP_URL must be an absolute HTTP(S) origin")
+		}
+		if port := origin.Port(); port != "" {
+			if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+				return developmentPublicSettings{}, errors.New("APP_URL port must be between 0 and 65535")
+			}
+		}
+		settings.applicationHost = origin.Host
+	}
+	if !local && settings.applicationHost == "" {
+		return developmentPublicSettings{}, errors.New("non-loopback development binding requires APP_URL with the browser-facing origin")
+	}
+	return settings, nil
 }
 
 func environmentWithOverride(environment []string, key, value string) []string {

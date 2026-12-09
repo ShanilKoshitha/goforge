@@ -8,7 +8,7 @@ where you want to create the app.
 
 ## Prerequisites
 
-- Go 1.25 or newer. Check with `go version`.
+- Go 1.26.12 or a newer supported release. Check with `go version`.
 - A running Docker engine with Docker Compose. Check with `docker info` and
   `docker compose version`. The generated Compose file starts PostgreSQL and
   Mailpit for local development.
@@ -67,10 +67,11 @@ cd myapp
 docker compose up -d --wait
 ```
 
-Open the generated `.env` and change these two lines for local HTTP:
+Open the generated `.env` and set the local HTTP configuration.
 
 ```dotenv
 APP_ENV=local
+APP_ADDRESS=127.0.0.1:8080
 APP_URL=http://localhost:8080
 ```
 
@@ -91,8 +92,8 @@ controllers, and views. `forge migrate` applies the base and Issue migrations.
 `forge dev` starts the watched web server, queue worker, and scheduler.
 
 When Forge reports that the stack is ready, open the registration page and
-create a local account. Then open Issues, select **New Issue**, enter
-`Fix signup copy` as the title, and select **Create Issue**. The Issue page
+create a local account. Sign in with the new account, then open Issues, select
+**New Issue**, enter `Fix signup copy` as the title, and select **Create Issue**. The Issue page
 should show the title you entered.
 [Register](http://localhost:8080/register) · [Issues](http://localhost:8080/app/issues)
 

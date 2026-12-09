@@ -188,9 +188,12 @@ func Render(ctx *httpx.Context, renderer Renderer, status int, name string, data
 // path using HTTP 303. External and scheme-relative locations are rejected.
 func Redirect(ctx *httpx.Context, location string) error {
 	parsed, err := url.ParseRequestURI(location)
-	if err != nil || !strings.HasPrefix(location, "/") || strings.HasPrefix(location, "//") || strings.HasPrefix(location, `/\`) || parsed.IsAbs() || parsed.Host != "" {
+	if err != nil || !strings.HasPrefix(location, "/") || parsed.IsAbs() || parsed.Host != "" ||
+		strings.HasPrefix(parsed.Path, "//") || strings.ContainsRune(parsed.Path, '\\') {
 		return fmt.Errorf("web: redirect location must be an absolute application path")
 	}
+	// net/http cleans the path before writing Location. Excluding even escaped
+	// backslashes keeps the cleaned path unambiguous in browser URL parsers.
 	return ctx.Redirect(http.StatusSeeOther, location)
 }
 

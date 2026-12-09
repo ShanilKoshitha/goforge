@@ -24,11 +24,6 @@ func NewPostgresSessionStore(db postgresSessionExecutor) *PostgresSessionStore {
 	return &PostgresSessionStore{DB: db}
 }
 
-func (store *PostgresSessionStore) Uses(database *sql.DB) bool {
-	current, ok := store.DB.(*sql.DB)
-	return ok && current == database
-}
-
 func (store *PostgresSessionStore) Get(ctx context.Context, id string) ([]byte, error) {
 	var payload []byte
 	err := store.DB.QueryRowContext(ctx,
