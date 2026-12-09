@@ -297,7 +297,7 @@ jobs:
           diff "$RUNNER_TEMP/format16-before.sha256" "$RUNNER_TEMP/format16-after.sha256"
       - name: Current checkout scaffold
         run: |
-          test "$("$RUNNER_TEMP/forge" version)" = 'forge 0.23.1'
+          test "$("$RUNNER_TEMP/forge" version)" = 'forge 0.23.2'
           "$RUNNER_TEMP/forge" new "$RUNNER_TEMP/current-app" --module example.com/currentapp
           cd "$RUNNER_TEMP/current-app"
           grep -Fxq 'go 1.26.12' go.mod

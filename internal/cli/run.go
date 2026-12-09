@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const Version = "0.23.1"
+const Version = "0.23.2"
 
 var errUsage = errors.New("invalid command; run forge help")
 
