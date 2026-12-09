@@ -110,19 +110,45 @@ func TestBrowserAuthenticationLifecycle(t *testing.T) {
 	registered := submitForm(router, http.MethodPost, "/register", url.Values{
 		"_token": {token}, "name": {"Ada"}, "email": {"ada@example.com"}, "password": {"a secure passphrase"}, "password_confirmation": {"a secure passphrase"},
 	}, cookie)
-	if registered.Code != http.StatusSeeOther || registered.Header().Get("Location") != "/app" {
+	if registered.Code != http.StatusSeeOther || registered.Header().Get("Location") != "/login" {
 		t.Fatalf("registration redirect: %d %q: %s", registered.Code, registered.Header().Get("Location"), registered.Body.String())
 	}
-	authenticatedCookie := registered.Result().Cookies()[0]
-	if authenticatedCookie.Value == cookie.Value {
-		t.Fatal("browser registration did not rotate the session ID")
+	for _, refreshed := range registered.Result().Cookies() {
+		if refreshed.Value != cookie.Value {
+			t.Fatal("browser registration replaced the anonymous session")
+		}
 	}
+	duplicate := submitForm(router, http.MethodPost, "/register", url.Values{
+		"_token": {token}, "name": {"Duplicate"}, "email": {"ada@example.com"}, "password": {"a secure passphrase"}, "password_confirmation": {"a secure passphrase"},
+	}, cookie)
+	if duplicate.Code != registered.Code || duplicate.Header().Get("Location") != registered.Header().Get("Location") || duplicate.Body.String() != registered.Body.String() {
+		t.Fatal("existing account changed the public browser response")
+	}
+	anonymous := httptest.NewRequest(http.MethodGet, "/app", nil)
+	anonymous.AddCookie(cookie)
+	anonymousResponse := httptest.NewRecorder()
+	router.ServeHTTP(anonymousResponse, anonymous)
+	if anonymousResponse.Code != http.StatusSeeOther || anonymousResponse.Header().Get("Location") != "/login" {
+		t.Fatal("registration authenticated the anonymous session")
+	}
+	signInForm := httptest.NewRecorder()
+	router.ServeHTTP(signInForm, httptest.NewRequest(http.MethodGet, "/login", nil))
+	if signInForm.Code != http.StatusOK || len(signInForm.Result().Cookies()) != 1 {
+		t.Fatalf("sign-in form after registration: %d", signInForm.Code)
+	}
+	signedIn := submitForm(router, http.MethodPost, "/login", url.Values{
+		"_token": {csrfToken(t, signInForm.Body.String())}, "email": {"ada@example.com"}, "password": {"a secure passphrase"},
+	}, signInForm.Result().Cookies()[0])
+	if signedIn.Code != http.StatusSeeOther || signedIn.Header().Get("Location") != "/app" || len(signedIn.Result().Cookies()) != 1 {
+		t.Fatalf("sign in after registration: %d %q", signedIn.Code, signedIn.Header().Get("Location"))
+	}
+	authenticatedCookie := signedIn.Result().Cookies()[0]
 
 	dashboard := httptest.NewRecorder()
 	dashboardRequest := httptest.NewRequest(http.MethodGet, "/app", nil)
 	dashboardRequest.AddCookie(authenticatedCookie)
 	router.ServeHTTP(dashboard, dashboardRequest)
-	if dashboard.Code != http.StatusOK || !strings.Contains(dashboard.Body.String(), "Welcome, Ada") || !strings.Contains(dashboard.Body.String(), "Welcome to GoForge.") {
+	if dashboard.Code != http.StatusOK || !strings.Contains(dashboard.Body.String(), "Welcome, Ada") || !strings.Contains(dashboard.Body.String(), "Welcome back.") {
 		t.Fatalf("dashboard: %d: %s", dashboard.Code, dashboard.Body.String())
 	}
 	logoutToken := csrfToken(t, dashboard.Body.String())
@@ -132,7 +158,7 @@ func TestBrowserAuthenticationLifecycle(t *testing.T) {
 	againRequest := httptest.NewRequest(http.MethodGet, "/app", nil)
 	againRequest.AddCookie(dashboardCookie)
 	router.ServeHTTP(again, againRequest)
-	if strings.Contains(again.Body.String(), "Welcome to GoForge.") {
+	if strings.Contains(again.Body.String(), "Welcome back.") {
 		t.Fatal("flash notice survived more than one request")
 	}
 

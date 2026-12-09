@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-func stageProjectSource(ctx context.Context, root string) (stagedRoot string, err error) {
-	stagedRoot, err = os.MkdirTemp("", "goforge-build-source-")
+func stageProjectSource(ctx context.Context, root string) (_ string, err error) {
+	stagedRoot, err := os.MkdirTemp("", "goforge-build-source-")
 	if err != nil {
 		return "", fmt.Errorf("create isolated build source: %w", err)
 	}

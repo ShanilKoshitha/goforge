@@ -72,7 +72,7 @@ func TestRequireAPITreatsAuthorizationAsAuthoritative(t *testing.T) {
 	valid.Header.Set("Authorization", "Bearer goforge_pat_valid")
 	validResponse := httptest.NewRecorder()
 	router.ServeHTTP(validResponse, valid)
-	if validResponse.Code != http.StatusOK || !strings.Contains(validResponse.Body.String(), `"token_id":41`) || store.reads != 0 {
+	if validResponse.Code != http.StatusOK || validResponse.Header().Get("Cache-Control") != "private, no-store" || !strings.Contains(validResponse.Body.String(), `"token_id":41`) || store.reads != 0 {
 		t.Fatalf("valid bearer response = %d %s, session reads = %d", validResponse.Code, validResponse.Body.String(), store.reads)
 	}
 
@@ -113,7 +113,7 @@ func TestRequireAPIDoesNotDisguiseAuthenticatorFailure(t *testing.T) {
 	request.Header.Set("Authorization", "Bearer goforge_pat_valid")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
-	if response.Code != http.StatusInternalServerError || response.Header().Get("WWW-Authenticate") != "" {
+	if response.Code != http.StatusInternalServerError || response.Header().Get("WWW-Authenticate") != "" || response.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatalf("response = %d, authenticate=%q", response.Code, response.Header().Get("WWW-Authenticate"))
 	}
 }

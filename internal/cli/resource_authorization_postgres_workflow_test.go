@@ -307,8 +307,13 @@ func registerAuthorizationUser(t *testing.T, client *http.Client, baseURL, name,
 	t.Helper()
 	response, body := requestJSON(t, client, http.MethodPost, baseURL+"/auth/register",
 		fmt.Sprintf(`{"name":%q,"email":%q,"password":"a secure passphrase","password_confirmation":"a secure passphrase"}`, name, email))
-	if response.StatusCode != http.StatusCreated {
+	if response.StatusCode != http.StatusAccepted || response.Header.Get("Set-Cookie") != "" {
 		t.Fatalf("register authorization user %s: got %d: %s", email, response.StatusCode, body)
+	}
+	response, body = requestJSON(t, client, http.MethodPost, baseURL+"/auth/login",
+		fmt.Sprintf(`{"email":%q,"password":"a secure passphrase"}`, email))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("sign in authorization user %s: got %d: %s", email, response.StatusCode, body)
 	}
 }
 

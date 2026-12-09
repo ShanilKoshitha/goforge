@@ -168,7 +168,7 @@ func TestPostgresStoreIsAtomicDurableAndBoundedlyPruned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := ratelimit.Policy{Limit: 2, Window: 150 * time.Millisecond}
+	policy := ratelimit.Policy{Limit: 2, Window: 30 * time.Second}
 	key := ratelimit.Key("account-login", "ada@example.com")
 	for attempt := 1; attempt <= 2; attempt++ {
 		decision, err := first.Take(ctx, key, policy, time.Date(2200, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -180,19 +180,15 @@ func TestPostgresStoreIsAtomicDurableAndBoundedlyPruned(t *testing.T) {
 	if err != nil || decision.Allowed || decision.RetryAfter <= 0 || decision.RetryAfter > policy.Window+time.Second {
 		t.Fatalf("shared denied attempt = %+v, %v", decision, err)
 	}
-	expiryDeadline := time.Now().Add(2 * time.Second)
-	for {
-		decision, err = second.Take(ctx, key, policy, time.Time{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if decision.Allowed {
-			break
-		}
-		if time.Now().After(expiryDeadline) {
-			t.Fatalf("fixed window did not expire: %+v", decision)
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Move the persisted deadline into the past. The live comparison still
+	// uses PostgreSQL's clock, and a slow connection handshake cannot exhaust
+	// the renewed window before the restart assertion.
+	expire := `UPDATE "` + table + `" SET reset_at = clock_timestamp() - interval '1 second' WHERE key = $1`
+	if _, err := db.ExecContext(ctx, expire, key); err != nil {
+		t.Fatal(err)
+	}
+	if decision, err = second.Take(ctx, key, policy, time.Time{}); err != nil || !decision.Allowed {
+		t.Fatalf("expired window did not allow a new attempt: %+v, %v", decision, err)
 	}
 	if decision, err = first.Take(ctx, key, policy, time.Time{}); err != nil || !decision.Allowed {
 		t.Fatalf("second attempt in renewed window = %+v, %v", decision, err)

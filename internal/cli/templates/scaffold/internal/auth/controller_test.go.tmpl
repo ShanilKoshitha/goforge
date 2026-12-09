@@ -69,6 +69,9 @@ func testAttemptLimiter(t *testing.T) *ratelimit.Limiter {
 }
 
 func (users *fakeUsers) Create(_ context.Context, name, email, encoded string) (auth.User, error) {
+	if users.user.ID != 0 && strings.EqualFold(users.user.Email, email) {
+		return auth.User{}, auth.ErrEmailTaken
+	}
 	users.user = auth.User{ID: 1, Name: name, Email: email, PasswordHash: encoded, CredentialVersion: 1, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	return users.user, nil
 }
@@ -112,7 +115,7 @@ func (users *fakeUsers) ByID(_ context.Context, id int64) (auth.User, error) {
 	return users.user, nil
 }
 
-func TestRegisterCreatesAuthenticatedSession(t *testing.T) {
+func TestRegisterReturnsSameResponseWithoutAuthenticating(t *testing.T) {
 	users := &fakeUsers{}
 	manager, err := session.NewManager(session.NewMemoryStore(), []byte(strings.Repeat("s", 32)), session.Cookie{UnsafeAllowHTTP: true}, time.Hour)
 	if err != nil {
@@ -120,19 +123,34 @@ func TestRegisterCreatesAuthenticatedSession(t *testing.T) {
 	}
 	controller := auth.NewController(users, manager, password.Hasher{Iterations: 1}, testAttemptLimiter(t))
 	router := httpx.NewRouter()
-	router.POST("/auth/register", controller.Register)
+	router.POST("/auth/register", auth.NoStore(controller.Register))
+	router.POST("/auth/login", auth.NoStore(controller.Login))
 	router.Group("", auth.Require(manager, users)).GET("/auth/me", controller.Me)
 
-	registration := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"name":"Ada","email":"ada@example.com","password":"a secure passphrase","password_confirmation":"a secure passphrase"}`))
-	registration.Header.Set("Content-Type", "application/json")
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, registration)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("register: expected 201, got %d: %s", response.Code, response.Body.String())
+	var acceptedBody string
+	for attempt, name := range []string{"Ada", "Duplicate"} {
+		payload := `{"name":"` + name + `","email":"ada@example.com","password":"a secure passphrase","password_confirmation":"a secure passphrase"}`
+		request := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(payload))
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != http.StatusAccepted || response.Header().Get("Set-Cookie") != "" || response.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("register: status=%d cookie=%q cache=%q", response.Code, response.Header().Get("Set-Cookie"), response.Header().Get("Cache-Control"))
+		}
+		if attempt == 0 {
+			acceptedBody = response.Body.String()
+		} else if response.Body.String() != acceptedBody {
+			t.Fatal("existing account changed the public response")
+		}
 	}
+
+	login := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(`{"email":"ada@example.com","password":"a secure passphrase"}`))
+	login.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, login)
 	cookies := response.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("expected session cookie, got %d", len(cookies))
+	if response.Code != http.StatusOK || len(cookies) != 1 || users.user.Name != "Ada" {
+		t.Fatalf("sign-in after registration: status=%d cookies=%d name=%q", response.Code, len(cookies), users.user.Name)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
 	request.AddCookie(cookies[0])
@@ -140,6 +158,9 @@ func TestRegisterCreatesAuthenticatedSession(t *testing.T) {
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("authenticated request: expected 200, got %d: %s", response.Code, response.Body.String())
+	}
+	if got := response.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("authenticated cache policy = %q", got)
 	}
 }
 
@@ -239,18 +260,25 @@ func TestAPILogoutRequiresJSONAndPreservesSessionOnFormSubmission(t *testing.T) 
 	}
 	controller := auth.NewController(users, manager, password.Hasher{Iterations: 1}, testAttemptLimiter(t))
 	router := httpx.NewRouter()
-	router.POST("/auth/register", controller.Register)
+	router.POST("/auth/login", controller.Login)
 	authenticated := router.Group("", auth.Require(manager, users))
 	authenticated.GET("/auth/me", controller.Me)
 	authenticated.POST("/auth/logout", controller.Logout)
 
-	registration := httptest.NewRequest(http.MethodPost, "/auth/register", strings.NewReader(`{"name":"Ada","email":"ada@example.com","password":"a secure passphrase","password_confirmation":"a secure passphrase"}`))
-	registration.Header.Set("Content-Type", "application/json")
+	encoded, err := (password.Hasher{Iterations: 1}).Hash("a secure passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := users.Create(context.Background(), "Ada", "ada@example.com", encoded); err != nil {
+		t.Fatal(err)
+	}
+	login := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(`{"email":"ada@example.com","password":"a secure passphrase"}`))
+	login.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, registration)
+	router.ServeHTTP(response, login)
 	cookies := response.Result().Cookies()
-	if response.Code != http.StatusCreated || len(cookies) != 1 {
-		t.Fatalf("register: expected session cookie, got %d and %d cookies", response.Code, len(cookies))
+	if response.Code != http.StatusOK || len(cookies) != 1 {
+		t.Fatalf("login: expected session cookie, got %d and %d cookies", response.Code, len(cookies))
 	}
 
 	formLogout := httptest.NewRequest(http.MethodPost, "/auth/logout", strings.NewReader("confirm=yes"))

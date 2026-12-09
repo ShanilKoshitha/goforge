@@ -25,13 +25,11 @@ import (
 	"[[.Module]]/internal/mailbox"
 )
 
-func Register(router *httpx.Router, renderer *view.Engine, staticAssets http.Handler, db *sql.DB, sessions session.Store, attemptStore ratelimit.Store, settings config.Config, recovery controllers.PasswordRecoveryService, registrations ...auth.RegistrationTransaction) error {
+func Register(router *httpx.Router, renderer *view.Engine, staticAssets http.Handler, db *sql.DB, sessions session.Store, attemptStore ratelimit.Store, settings config.Config, recovery controllers.PasswordRecoveryService) error {
 	if staticAssets == nil {
 		return errors.New("asset handler is required")
 	}
-	manager, err := session.NewManagerWithPolicy(sessions, []byte(settings.SessionSecret), session.Cookie{
-		UnsafeAllowHTTP: settings.Environment == "local",
-	}, session.Policy{
+	manager, err := session.NewManagerWithPolicy(sessions, []byte(settings.SessionSecret), auth.SessionCookie(settings.Environment), session.Policy{
 		IdleLifetime: settings.SessionIdleLifetime, AbsoluteLifetime: settings.SessionAbsoluteLifetime,
 	})
 	if err != nil {
@@ -81,7 +79,8 @@ func Register(router *httpx.Router, renderer *view.Engine, staticAssets http.Han
 			return err
 		}
 	}
-	authController := auth.NewControllerWithPersonalTokens(users, manager, password.New(), accountAttempts, personalTokenAttempts, personalTokens, registrations...)
+	authController := auth.NewControllerWithPersonalTokens(users, manager, password.New(), accountAttempts, personalTokenAttempts, personalTokens)
+	authController.LoginClientAddress = trustedProxies.ClientAddress
 	webAuthController := auth.NewWebController(authController, renderer)
 	if recovery == nil {
 		if db == nil && settings.Environment == "test" {
@@ -104,8 +103,8 @@ func Register(router *httpx.Router, renderer *view.Engine, staticAssets http.Han
 	router.Named("welcome", "GET", "/", welcome.Show)
 	router.Named("health.show", "GET", "/health", health.Show)
 	router.Named("health.ready", "GET", "/ready", health.Ready)
-	router.Named("auth.register", "POST", "/auth/register", limitRegister(authController.Register))
-	router.Named("auth.login", "POST", "/auth/login", limitLogin(authController.Login))
+	router.Named("auth.register", "POST", "/auth/register", auth.NoStore(limitRegister(authController.Register)))
+	router.Named("auth.login", "POST", "/auth/login", auth.NoStore(limitLogin(authController.Login)))
 	router.Named("auth.password.forgot", "POST", "/auth/password/forgot", passwordRecoveryPrivacy(limitRecoveryRequest(recoveryController.ForgotJSON)))
 	router.Named("auth.password.reset", "POST", "/auth/password/reset", passwordRecoveryPrivacy(limitRecoveryReset(recoveryController.ResetJSON)))
 	apiAuthenticated := router.Group("", requireAPI)
@@ -117,11 +116,17 @@ func Register(router *httpx.Router, renderer *view.Engine, staticAssets http.Han
 	authenticated.GET("/auth/tokens", authController.ListPersonalTokens)
 	authenticated.POST("/auth/tokens", authController.CreatePersonalToken)
 	authenticated.DELETE("/auth/tokens/{id}", authController.RevokePersonalToken)
-	browser := router.Group("", web.Sessions(manager), web.CSRF())
-	browser.Named("web.auth.register.form", "GET", "/register", webAuthController.RegisterForm)
-	browser.Named("web.auth.login.form", "GET", "/login", webAuthController.LoginForm)
-	browser.Named("web.auth.password.forgot.form", "GET", "/forgot-password", passwordRecoveryPrivacy(recoveryController.ForgotForm))
-	browser.Named("web.auth.password.reset.form", "GET", "/reset-password", passwordRecoveryPrivacy(recoveryController.ResetForm))
+	formAdmission, err := authFormAdmission(sourceKey("browser-form"))
+	if err != nil {
+		return err
+	}
+	form := func(next httpx.Handler) httpx.Handler {
+		return formAdmission(web.Sessions(manager)(web.CSRF()(next)))
+	}
+	router.Named("web.auth.register.form", "GET", "/register", form(webAuthController.RegisterForm))
+	router.Named("web.auth.login.form", "GET", "/login", form(webAuthController.LoginForm))
+	router.Named("web.auth.password.forgot.form", "GET", "/forgot-password", passwordRecoveryPrivacy(form(recoveryController.ForgotForm)))
+	router.Named("web.auth.password.reset.form", "GET", "/reset-password", passwordRecoveryPrivacy(form(recoveryController.ResetForm)))
 	router.Named("web.auth.register", "POST", "/register",
 		limitRegister(web.Sessions(manager)(web.CSRF()(webAuthController.Register))))
 	router.Named("web.auth.login", "POST", "/login",
@@ -142,6 +147,36 @@ func Register(router *httpx.Router, renderer *view.Engine, staticAssets http.Han
 		return err
 	}
 	return nil
+}
+
+// Limit the per-process rate and concurrency of requests that may allocate a
+// durable anonymous session. These admission decisions never touch PostgreSQL.
+func authFormAdmission(sourceKey ratelimit.KeyFunc) (httpx.Middleware, error) {
+	source, err := ratelimit.New(ratelimit.NewMemoryStore(4_096), ratelimit.Policy{Limit: 30, Window: time.Minute})
+	if err != nil {
+		return nil, err
+	}
+	total, err := ratelimit.New(ratelimit.NewMemoryStore(1), ratelimit.Policy{Limit: 240, Window: time.Minute})
+	if err != nil {
+		return nil, err
+	}
+	inFlight := make(chan struct{}, 4)
+	return func(next httpx.Handler) httpx.Handler {
+		limited := ratelimit.Middleware(source, sourceKey)(ratelimit.Middleware(total, func(*httpx.Context) string {
+			return "auth-form"
+		})(next))
+		return func(ctx *httpx.Context) error {
+			ctx.Response.Header().Set("Cache-Control", "no-store")
+			select {
+			case inFlight <- struct{}{}:
+				defer func() { <-inFlight }()
+				return limited(ctx)
+			default:
+				ctx.Response.Header().Set("Retry-After", "1")
+				return httpx.NewHTTPError(http.StatusServiceUnavailable, "authorization forms temporarily busy")
+			}
+		}
+	}, nil
 }
 
 func passwordRecoveryPrivacy(next httpx.Handler) httpx.Handler {

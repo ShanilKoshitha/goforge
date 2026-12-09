@@ -34,8 +34,13 @@ func strictAttemptLimiter(t *testing.T) *ratelimit.Limiter {
 	return limiter
 }
 
-func TestJSONLoginThrottlesNormalizedAccountWithoutDisclosure(t *testing.T) {
-	users := &fakeUsers{}
+func TestJSONLoginThrottlesNormalizedAccountWithoutBlockingOtherSources(t *testing.T) {
+	hasher := password.Hasher{Iterations: 1}
+	encoded, err := hasher.Hash("a secure passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	users := &fakeUsers{user: auth.User{ID: 7, Email: "ada@example.com", PasswordHash: encoded, CredentialVersion: 1}}
 	manager, err := session.NewManager(session.NewMemoryStore(), []byte(strings.Repeat("s", 32)), session.Cookie{UnsafeAllowHTTP: true}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -44,15 +49,16 @@ func TestJSONLoginThrottlesNormalizedAccountWithoutDisclosure(t *testing.T) {
 	router := httpx.NewRouter()
 	router.POST("/auth/login", controller.Login)
 
-	login := func(email string) *httptest.ResponseRecorder {
-		request := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(`{"email":"`+email+`","password":"incorrect password"}`))
+	login := func(email, password, address string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(`{"email":"`+email+`","password":"`+password+`"}`))
+		request.RemoteAddr = address
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		return response
 	}
-	first := login("Ada@Example.com")
-	second := login("ada@example.com")
+	first := login("Ada@Example.com", "incorrect password", "192.0.2.1:38000")
+	second := login("ada@example.com", "incorrect password", "192.0.2.1:38001")
 	if first.Code != http.StatusUnauthorized {
 		t.Fatalf("first login status = %d: %s", first.Code, first.Body.String())
 	}
@@ -61,6 +67,10 @@ func TestJSONLoginThrottlesNormalizedAccountWithoutDisclosure(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(second.Body.String()), "ada@example.com") {
 		t.Fatal("throttle response disclosed the account identifier")
+	}
+	legitimate := login("ada@example.com", "a secure passphrase", "192.0.2.2:38000")
+	if legitimate.Code != http.StatusOK {
+		t.Fatalf("another source was blocked: %d %s", legitimate.Code, legitimate.Body.String())
 	}
 }
 
@@ -83,7 +93,7 @@ func TestJSONRegisterThrottlesNormalizedAccount(t *testing.T) {
 	}
 	first := register("Ada@Example.com")
 	second := register("ada@example.com")
-	if first.Code != http.StatusConflict {
+	if first.Code != http.StatusAccepted {
 		t.Fatalf("first registration status = %d: %s", first.Code, first.Body.String())
 	}
 	if second.Code != http.StatusTooManyRequests || second.Header().Get("Retry-After") == "" {
@@ -162,7 +172,7 @@ func TestBrowserRegisterUsesTheSameAccountThrottle(t *testing.T) {
 	second := submitForm(router, http.MethodPost, "/register", url.Values{
 		"_token": {token}, "name": {"Ada"}, "email": {"ada@example.com"}, "password": {"a secure passphrase"}, "password_confirmation": {"a secure passphrase"},
 	}, cookie)
-	if first.Code != http.StatusUnprocessableEntity {
+	if first.Code != http.StatusSeeOther || first.Header().Get("Location") != "/login" {
 		t.Fatalf("first browser registration = %d: %s", first.Code, first.Body.String())
 	}
 	if second.Code != http.StatusTooManyRequests || second.Header().Get("Retry-After") == "" {

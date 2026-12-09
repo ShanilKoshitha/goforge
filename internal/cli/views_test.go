@@ -294,7 +294,7 @@ func TestFormatFourFrozenCompilerBuildServeCheckAndLastGood(t *testing.T) {
 	directory := t.TempDir()
 	files := map[string]string{
 		"forge.yaml": "version: 4\n",
-		"go.mod":     "module example.com/legacy\n\ngo 1.25.0\n\nrequire github.com/ShanilKoshitha/goforge v0.5.0\n\nreplace github.com/ShanilKoshitha/goforge => " + filepath.ToSlash(root) + "\n",
+		"go.mod":     "module example.com/legacy\n\ngo 1.26.12\n\nrequire github.com/ShanilKoshitha/goforge v0.5.0\n\nreplace github.com/ShanilKoshitha/goforge => " + filepath.ToSlash(root) + "\n",
 		filepath.Join("internal", "models", "legacy.go"): `package models
 
 type Legacy struct {

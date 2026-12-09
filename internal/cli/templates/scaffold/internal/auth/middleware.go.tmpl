@@ -13,9 +13,18 @@ const (
 	sessionContextKey = "auth.session"
 )
 
+// NoStore marks sensitive JSON responses as private before any handler or
+// limiter can return, including authentication failures.
+func NoStore(next httpx.Handler) httpx.Handler {
+	return func(ctx *httpx.Context) error {
+		ctx.Response.Header().Set("Cache-Control", "private, no-store")
+		return next(ctx)
+	}
+}
+
 func Require(sessions *session.Manager, users UserReader) httpx.Middleware {
 	return func(next httpx.Handler) httpx.Handler {
-		return func(ctx *httpx.Context) error {
+		return NoStore(func(ctx *httpx.Context) error {
 			current, err := sessions.Load(ctx.Request.Context(), ctx.Request)
 			if err != nil {
 				return err
@@ -55,7 +64,7 @@ func Require(sessions *session.Manager, users UserReader) httpx.Middleware {
 			}
 			ctx.Set(userContextKey, user)
 			return next(ctx)
-		}
+		})
 	}
 }
 

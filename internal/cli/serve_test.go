@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	forgeconfig "github.com/ShanilKoshitha/goforge/config"
 )
 
 type fakeDevelopmentProcess struct {
@@ -994,6 +996,36 @@ func TestEnvironmentWithOverrideIsCaseInsensitive(t *testing.T) {
 	want := []string{"A=1", "B=2", "APP_ADDRESS=127.0.0.1:10"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("environment = %v, want %v", got, want)
+	}
+}
+
+func TestDevelopmentPublicSettingsDefaultToLoopbackAndRequireRemoteOptIn(t *testing.T) {
+	for _, values := range []map[string]string{
+		{},
+		{"APP_ADDRESS": ":8080"},
+		{"APP_ADDRESS": "0.0.0.0:8080"},
+		{"APP_ADDRESS": "[::]:8080"},
+		{"APP_ADDRESS": "localhost:8080"},
+	} {
+		got, err := readDevelopmentPublicSettings(forgeconfig.FromMap(values))
+		if err != nil || got.address != "127.0.0.1:8080" {
+			t.Errorf("local setting %v returned %+v, %v", values, got, err)
+		}
+	}
+	for _, values := range []map[string]string{
+		{"APP_ADDRESS": "192.0.2.4:8080"},
+		{"APP_ADDRESS": ":8080", "FORGE_DEV_ALLOW_REMOTE": "true"},
+		{"APP_ADDRESS": ":8080", "FORGE_DEV_ALLOW_REMOTE": "true", "APP_URL": "http://dev.example.test/app"},
+	} {
+		if _, err := readDevelopmentPublicSettings(forgeconfig.FromMap(values)); err == nil {
+			t.Errorf("unsafe development configuration accepted: %v", values)
+		}
+	}
+	settings, err := readDevelopmentPublicSettings(forgeconfig.FromMap(map[string]string{
+		"APP_ADDRESS": "192.0.2.4:8080", "FORGE_DEV_ALLOW_REMOTE": "true", "APP_URL": "https://dev.example.test:8443",
+	}))
+	if err != nil || settings.address != "192.0.2.4:8080" || settings.applicationHost != "dev.example.test:8443" {
+		t.Fatalf("explicit remote development returned %+v, %v", settings, err)
 	}
 }
 

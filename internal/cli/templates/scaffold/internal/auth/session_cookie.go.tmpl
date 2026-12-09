@@ -1,0 +1,12 @@
+package auth
+
+import "github.com/ShanilKoshitha/goforge/session"
+
+// SessionCookie isolates the secure session from sibling subdomains. Require
+// users to sign in again after upgrading from an unprefixed production cookie.
+func SessionCookie(environment string) session.Cookie {
+	if environment == "local" {
+		return session.Cookie{Name: "goforge_session", UnsafeAllowHTTP: true}
+	}
+	return session.Cookie{Name: "__Host-goforge_session", Path: "/"}
+}

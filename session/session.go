@@ -94,6 +94,10 @@ func NewManagerWithPolicy(store Store, secret []byte, cookie Cookie, policy Poli
 	if cookie.Path == "" {
 		cookie.Path = "/"
 	}
+	if strings.HasPrefix(strings.ToLower(cookie.Name), "__host-") &&
+		(cookie.UnsafeAllowHTTP || cookie.Path != "/" || cookie.Domain != "") {
+		return nil, fmt.Errorf("session __Host- cookie requires HTTPS, path /, and no domain")
+	}
 	if cookie.SameSite == 0 {
 		cookie.SameSite = http.SameSiteLaxMode
 	}
@@ -123,8 +127,10 @@ type Session struct {
 
 func (manager *Manager) Load(ctx context.Context, request *http.Request) (*Session, error) {
 	id := ""
-	if cookie, err := request.Cookie(manager.cookie.Name); err == nil {
-		id = manager.verify(cookie.Value)
+	// A request with multiple cookies of the same name does not say which one
+	// has the intended Path and Domain. Treat ambiguous credentials as absent.
+	if cookies := request.CookiesNamed(manager.cookie.Name); len(cookies) == 1 {
+		id = manager.verify(cookies[0].Value)
 	}
 	if id == "" {
 		return manager.fresh()

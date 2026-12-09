@@ -104,6 +104,53 @@ func TestManagerRejectsTamperedCookie(t *testing.T) {
 	}
 }
 
+func TestManagerValidatesHostCookieScope(t *testing.T) {
+	store := session.NewMemoryStore()
+	secret := []byte(strings.Repeat("s", 32))
+	for name, cookie := range map[string]session.Cookie{
+		"insecure":       {Name: "__Host-session", UnsafeAllowHTTP: true},
+		"subpath":        {Name: "__Host-session", Path: "/app"},
+		"domain":         {Name: "__Host-session", Domain: "example.com"},
+		"lowercase name": {Name: "__host-session", Domain: "example.com"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := session.NewManager(store, secret, cookie, time.Hour); err == nil {
+				t.Fatal("accepted invalid __Host- cookie scope")
+			}
+		})
+	}
+	if _, err := session.NewManager(store, secret, session.Cookie{Name: "__Host-session"}, time.Hour); err != nil {
+		t.Fatalf("valid __Host- cookie scope rejected: %v", err)
+	}
+}
+
+func TestManagerTreatsDuplicateCookiesAsAbsent(t *testing.T) {
+	manager, err := session.NewManager(session.NewMemoryStore(), []byte(strings.Repeat("s", 32)), session.Cookie{}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	current, err := manager.Load(ctx, httptest.NewRequest(http.MethodGet, "/", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	if err := manager.Save(ctx, response, current); err != nil {
+		t.Fatal(err)
+	}
+	cookie := response.Result().Cookies()[0]
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(cookie)
+	request.AddCookie(cookie)
+	loaded, err := manager.Load(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.ID() == current.ID() {
+		t.Fatal("ambiguous cookies loaded the persisted session")
+	}
+}
+
 func TestRotatedSessionCannotBeRecreatedByStaleRequest(t *testing.T) {
 	store := session.NewMemoryStore()
 	manager, err := session.NewManager(store, []byte(strings.Repeat("s", 32)), session.Cookie{UnsafeAllowHTTP: true}, time.Hour)

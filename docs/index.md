@@ -27,6 +27,8 @@ the generated source as you add routes, data, views, and background work.
 
 - [Forge CLI](cli.md) covers command syntax, the development loop, and project
   format compatibility.
+- [Security hardening and upgrades](security-upgrade.md) covers deployment and
+  application changes, verification, and runtime adoption.
 - [Framework packages](packages.md) maps runtime responsibilities to Go packages.
 - [Design philosophy](philosophy.md) explains the framework's design choices.
 

@@ -21,7 +21,9 @@ type Controller struct {
 	attempts      *ratelimit.Limiter
 	tokenAttempts *ratelimit.Limiter
 	tokens        PersonalTokenManager
-	registration  RegistrationTransaction
+	// LoginClientAddress may be configured before serving to use the
+	// application's validated trusted-proxy resolver.
+	LoginClientAddress func(*http.Request) string
 }
 
 var (
@@ -29,19 +31,15 @@ var (
 	ErrInvalidCurrentPassword = errors.New("current password is incorrect")
 )
 
-func NewController(users UserRepository, sessions *session.Manager, passwords password.Hasher, attempts *ratelimit.Limiter, registrations ...RegistrationTransaction) *Controller {
-	controller := &Controller{users: users, sessions: sessions, passwords: passwords, attempts: attempts}
-	if len(registrations) > 0 {
-		controller.registration = registrations[0]
-	}
-	return controller
+func NewController(users UserRepository, sessions *session.Manager, passwords password.Hasher, attempts *ratelimit.Limiter) *Controller {
+	return &Controller{users: users, sessions: sessions, passwords: passwords, attempts: attempts, LoginClientAddress: ratelimit.RemoteAddress}
 }
 
 // NewControllerWithPersonalTokens makes the token service an explicit,
 // replaceable dependency while NewController remains source-compatible for
 // applications which do not enable token management.
-func NewControllerWithPersonalTokens(users UserRepository, sessions *session.Manager, passwords password.Hasher, attempts, tokenAttempts *ratelimit.Limiter, tokens PersonalTokenManager, registrations ...RegistrationTransaction) *Controller {
-	controller := NewController(users, sessions, passwords, attempts, registrations...)
+func NewControllerWithPersonalTokens(users UserRepository, sessions *session.Manager, passwords password.Hasher, attempts, tokenAttempts *ratelimit.Limiter, tokens PersonalTokenManager) *Controller {
+	controller := NewController(users, sessions, passwords, attempts)
 	controller.tokenAttempts = tokenAttempts
 	controller.tokens = tokens
 	return controller
@@ -55,16 +53,10 @@ func (controller *Controller) Register(ctx *httpx.Context) error {
 	if problems := request.Validate(); !problems.Empty() {
 		return httpx.NewHTTPError(http.StatusUnprocessableEntity, "validation failed").WithDetails(problems)
 	}
-	user, err := controller.registerUser(ctx, request, func(manager *session.Manager, user User) error {
-		return controller.startSessionWith(manager, ctx, user)
-	})
-	if errors.Is(err, ErrEmailTaken) {
-		return httpx.NewHTTPError(http.StatusConflict, ErrEmailTaken.Error())
+	if err := controller.registerUser(ctx, request); err != nil {
+		return err
 	}
-	if err != nil {
-		return fmt.Errorf("create user: %w", err)
-	}
-	return ctx.JSON(http.StatusCreated, map[string]any{"data": user})
+	return ctx.JSON(http.StatusAccepted, map[string]string{"message": "If this address can be registered, you can now sign in."})
 }
 
 func (controller *Controller) Login(ctx *httpx.Context) error {
@@ -225,29 +217,22 @@ func (controller *Controller) RevokePersonalToken(ctx *httpx.Context) error {
 	return ctx.NoContent(http.StatusNoContent)
 }
 
-func (controller *Controller) registerUser(ctx *httpx.Context, request RegisterRequest, establish func(*session.Manager, User) error) (User, error) {
+func (controller *Controller) registerUser(ctx *httpx.Context, request RegisterRequest) error {
 	key := ratelimit.Key("auth-account-register", normalizeEmail(request.Email))
 	if err := controller.attempts.Enforce(ctx, key); err != nil {
-		return User{}, err
+		return err
 	}
 	encoded, err := controller.passwords.Hash(request.Password)
 	if err != nil {
-		return User{}, fmt.Errorf("hash password: %w", err)
+		return fmt.Errorf("hash password: %w", err)
 	}
-	if controller.registration != nil {
-		return controller.registration.Create(ctx.Request.Context(), request, encoded, key, establish)
+	_, err = controller.users.Create(ctx.Request.Context(), request.Name, request.Email, encoded)
+	if err != nil && !errors.Is(err, ErrEmailTaken) {
+		return fmt.Errorf("create user: %w", err)
 	}
-	user, err := controller.users.Create(ctx.Request.Context(), request.Name, request.Email, encoded)
-	if err != nil {
-		return User{}, err
-	}
-	if err := controller.attempts.Reset(ctx.Request.Context(), key); err != nil {
-		return User{}, err
-	}
-	if err := establish(controller.sessions, user); err != nil {
-		return User{}, err
-	}
-	return user, nil
+	// Both outcomes consume the attempt so rate-limit behavior cannot reveal
+	// whether the insert created an account.
+	return nil
 }
 
 func (controller *Controller) authenticate(ctx context.Context, request LoginRequest) (User, error) {
@@ -301,7 +286,7 @@ func (controller *Controller) rehashPassword(ctx context.Context, user User, pla
 }
 
 func (controller *Controller) authenticateRequest(ctx *httpx.Context, request LoginRequest) (User, error) {
-	key := ratelimit.Key("auth-account-login", normalizeEmail(request.Email))
+	key := ratelimit.Key("auth-account-source-login", normalizeEmail(request.Email), controller.LoginClientAddress(ctx.Request))
 	if err := controller.attempts.Enforce(ctx, key); err != nil {
 		return User{}, err
 	}
@@ -341,10 +326,7 @@ func (controller *Controller) Me(ctx *httpx.Context) error {
 }
 
 func (controller *Controller) startSession(ctx *httpx.Context, user User) error {
-	return controller.startSessionWith(controller.sessions, ctx, user)
-}
-
-func (controller *Controller) startSessionWith(manager *session.Manager, ctx *httpx.Context, user User) error {
+	manager := controller.sessions
 	current, err := manager.Load(ctx.Request.Context(), ctx.Request)
 	if err != nil {
 		return err

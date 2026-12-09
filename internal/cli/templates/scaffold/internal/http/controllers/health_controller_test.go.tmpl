@@ -1,0 +1,85 @@
+package controllers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ShanilKoshitha/goforge/httpx"
+)
+
+func TestReadinessSharesAndCachesProbes(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	controller := &HealthController{
+		timeout:  time.Second,
+		interval: time.Minute,
+		probe: func(ctx context.Context) error {
+			if calls.Add(1) > 1 {
+				return errors.New("database unavailable")
+			}
+			close(entered)
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}
+	router := httpx.NewRouter()
+	router.GET("/ready", controller.Ready)
+	ready := func(ctx context.Context) int {
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/ready", nil).WithContext(ctx))
+		if got := response.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("readiness cache policy = %q", got)
+		}
+		return response.Code
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	first := make(chan int, 1)
+	go func() { first <- ready(ctx) }()
+	<-entered
+	if status := ready(func() context.Context {
+		canceled, cancel := context.WithCancel(context.Background())
+		cancel()
+		return canceled
+	}()); status != http.StatusServiceUnavailable {
+		t.Fatalf("canceled waiter status = %d", status)
+	}
+	cancel()
+	var waiters sync.WaitGroup
+	for range 16 {
+		waiters.Add(1)
+		go func() {
+			defer waiters.Done()
+			if status := ready(context.Background()); status != http.StatusOK {
+				t.Errorf("shared readiness status = %d", status)
+			}
+		}()
+	}
+	close(release)
+	waiters.Wait()
+	if status := <-first; status != http.StatusOK || calls.Load() != 1 {
+		t.Fatalf("first readiness status=%d probes=%d", status, calls.Load())
+	}
+
+	controller.mu.Lock()
+	controller.expiresAt = time.Time{}
+	controller.mu.Unlock()
+	for range 2 {
+		if status := ready(context.Background()); status != http.StatusServiceUnavailable {
+			t.Fatalf("failed readiness status = %d", status)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("failed readiness result was not cached: %d probes", calls.Load())
+	}
+}

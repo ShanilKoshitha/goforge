@@ -351,7 +351,9 @@ func TestForgeBuildCancellationHelper(t *testing.T) {
 	if err := os.WriteFile(ready, []byte("ready"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	select {}
+	// The parent cancels this subprocess. Keep a timer pending so the Go
+	// runtime does not treat the intentional wait as a deadlock.
+	time.Sleep(time.Hour)
 }
 
 func TestForgeWorkflowsStopAtNonMutatingArtifactPreflights(t *testing.T) {

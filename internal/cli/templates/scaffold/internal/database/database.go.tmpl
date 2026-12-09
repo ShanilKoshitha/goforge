@@ -3,23 +3,35 @@ package database
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+)
+
+var (
+	ErrInvalidDatabaseURL  = errors.New("invalid DATABASE_URL: check the PostgreSQL connection settings")
+	ErrDatabaseUnavailable = errors.New("PostgreSQL connection failed: check DATABASE_URL, database availability, and TLS")
 )
 
 func Open(ctx context.Context, databaseURL string) (*sql.DB, error) {
-	db, err := sql.Open("pgx", databaseURL)
+	connection, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("open PostgreSQL: %w", err)
+		// Driver errors can include the connection string or credentials.
+		return nil, ErrInvalidDatabaseURL
 	}
+	db := stdlib.OpenDB(*connection)
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("%w: %w", ErrDatabaseUnavailable, ctxErr)
+		}
+		return nil, ErrDatabaseUnavailable
 	}
 	return db, nil
 }
