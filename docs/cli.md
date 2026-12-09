@@ -1,9 +1,9 @@
 # CLI reference
 
-This reference covers the v0.23.1 CLI. It creates format-17 applications that
-use the published v0.23.0 runtime. Both the v0.22.1 and v0.23.0 CLIs create
-format-16 applications pinned to runtime v0.22.0. Installing a newer CLI
-preserves the format and source of existing applications.
+Forge v0.23.3 creates format-17 applications that use the GoForge v0.23.2
+runtime. Installing a newer CLI preserves the format and source of existing
+applications. To bring the security changes to an existing app, follow the
+[upgrade guide](security-upgrade.md).
 
 Run project commands from the generated application's root. For installation
 and a first run, see [Quick Start](quick-start.md).
@@ -48,10 +48,15 @@ Go duration greater than the longest configured application shutdown timeout.
 manifest files, plus embedded asset files under `resources/assets/files` in
 format 12 and newer. It compiles views and builds a candidate server outside
 the application tree, checks candidate liveness on a private loopback address,
-then switches the stable public proxy to the candidate. Invalid edits leave
+then switches the development proxy to the candidate. Invalid edits leave
 the last working server running. Use `/health` to check liveness and `/ready`
 to check database and migration readiness. Run `forge migrate` explicitly
 after adding migrations.
+
+The proxy binds to loopback by default. Remote development requires
+`FORGE_DEV_ALLOW_REMOTE=true`, an explicit `APP_ADDRESS`, and a browser-facing
+`APP_URL`. Route remote access through a TLS proxy or authenticated tunnel.
+[Development access and deployment settings](security-upgrade.md)
 
 Eligible full HTML navigations receive a development-only same-origin reload
 client. The browser reloads once the replacement server is active. The proxy
@@ -69,7 +74,7 @@ already in the application. Run `forge orm:generate` after changing Go models.
 
 ## Test and build
 
-`forge test` and `forge build` take no arguments. The v0.23.1 CLI supports
+`forge test` and `forge build` take no arguments. The v0.23.3 CLI supports
 formats 4–17 for both commands. The v0.23.0 CLI supports formats 4–16.
 
 Both commands check generated ORM code, compiled views, and (in formats 12–17)

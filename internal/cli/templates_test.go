@@ -45,12 +45,12 @@ func TestScaffoldTemplatesProduceFormattedSourceAndDotfiles(t *testing.T) {
 			t.Errorf("fresh scaffold component %s must expose exactly one compile-time attribute sink", name)
 		}
 	}
-	if !strings.Contains(files["go.mod"], "github.com/ShanilKoshitha/goforge v0.23.0") {
-		t.Fatal("fresh format-17 scaffold must pin the public v0.23.0 runtime")
+	if !strings.Contains(files["go.mod"], "github.com/ShanilKoshitha/goforge v0.23.2") {
+		t.Fatal("fresh format-17 scaffold must pin the public v0.23.2 runtime")
 	}
 	for _, checksum := range []string{
-		"github.com/ShanilKoshitha/goforge v0.23.0 h1:bjSSvFM3rBH/aJ2TesGxO7n8vcG0cPJUQVPgAT9SotY=",
-		"github.com/ShanilKoshitha/goforge v0.23.0/go.mod h1:UQE0b3seoEHYB618VF1jcflF59zBrHJOEMdGEWkMpPM=",
+		"github.com/ShanilKoshitha/goforge v0.23.2 h1:q/65sLthijJQpto9ZzG3/HOtm0ET8Bpomn8BTuJDpoA=",
+		"github.com/ShanilKoshitha/goforge v0.23.2/go.mod h1:5hpHaWRKBSFAULPVWJW1hRch0/U65MCgda65mlt3VlM=",
 	} {
 		if !strings.Contains(files["go.sum"], checksum) {
 			t.Errorf("fresh scaffold omits public runtime checksum %q", checksum)

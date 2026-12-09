@@ -2802,3 +2802,12 @@ the persisted expiry explicitly so connection re-establishment can be tested
 without racing a 150 ms window. The Linux cancellation test helper now keeps a
 timer pending until the parent terminates it. Its final native Linux and Windows
 race reruns passed. Runtime publication and adoption are separate release gates.
+
+## Public runtime and scaffold qualification
+
+| Gate | Evidence |
+| --- | --- |
+| Runtime release | [v0.23.2](https://github.com/ShanilKoshitha/goforge/releases/tag/v0.23.2) at `d00ad7665ca5d10d07801011ce668c365cbed100`. The merged tree `183fec000d8ccc2913567bdda0d475df84dbe63f` matches the qualified runtime head. [Push checks](https://github.com/ShanilKoshitha/goforge/actions/runs/48424000296) and [pull request checks](https://github.com/ShanilKoshitha/goforge/actions/runs/48424084360) passed. |
+| Public archive checksum | `h1:q/65sLthijJQpto9ZzG3/HOtm0ET8Bpomn8BTuJDpoA=` verified with a fresh module cache and `sum.golang.org`. The public installer matched the source blob and the installed Forge reported the same module checksum. |
+| Public go.mod checksum | `h1:5hpHaWRKBSFAULPVWJW1hRch0/U65MCgda65mlt3VlM=` verified independently through the public Go module download. |
+| v0.23.3 fresh-app qualification | A normal format-17 app without local replacement generated related resources and passed module and artifact checks, tests, race checks, and vet. Windows and Linux advisory scans reported zero known findings. The five Go binaries report the public v0.23.2 runtime checksum. PostgreSQL migrations and all ten doctor checks passed. |

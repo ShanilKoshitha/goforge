@@ -1,14 +1,15 @@
 # GoForge security hardening and application upgrades
 
-This guide covers the hardening in `codex/security-hardening`. A new app from this
-checkout receives the scaffold changes. An existing app owns its generated source
-and needs the configuration and code updates below.
+Forge v0.23.3 creates format-17 applications with the hardened GoForge v0.23.2
+runtime and updated scaffold. Existing applications own their generated source
+and need the configuration and code updates below.
 
 ## Upgrade an existing application
 
 1. Use Go 1.26.12 or a newer supported security patch. Update the application to
-   the fixed GoForge runtime when it is published. Update `github.com/jackc/pgx/v5`
-   to at least v5.13.0 and `golang.org/x/text` to at least v0.41.0. Run
+   GoForge runtime v0.23.2 or a newer supported release. Update
+   `github.com/jackc/pgx/v5` to at least v5.13.0 and `golang.org/x/text` to at
+   least v0.41.0. Run
    `go mod tidy`, check the resulting module files, and rebuild every deployed
    Go executable, including the server, worker, scheduler, and console.
 2. Bind the HTTP origin to `127.0.0.1:8080` and set `APP_URL` to the browser-facing
@@ -51,16 +52,15 @@ before serving the app or live reload.
 
 Run `go test -race ./...`, `go vet ./...`, and `govulncheck ./...` in the framework
 and in a new generated app. Exercise registration, login, recovery, token
-revocation, owner-scoped access, and deployment settings with PostgreSQL. See the
-[decision log](DECISIONS.md#d053--harden-new-applications-and-verify-the-supported-go-baseline)
-and [scorecard](SCORECARD.md#security-hardening-branch--2026-12-09) for branch evidence.
+revocation, owner-scoped access, and deployment settings with PostgreSQL. The
+maintainer records describe the security decisions and qualification evidence.
+[Decision log](DECISIONS.md#d053--harden-new-applications-and-verify-the-supported-go-baseline) ·
+[Scorecard](SCORECARD.md#security-hardening-branch--2026-12-09)
 
 ## Runtime publication and scaffold adoption
 
-To exercise the full hardening before publication, build Forge from the branch
-and use `forge new --replace` with the checkout path. The no-replace scaffold
-still resolves verified public runtime v0.23.0. Its application-owned changes
-work with that version. The framework redirect and session changes need a
-published runtime. Publish and verify that runtime first, then update the
-scaffold module and checksums and repeat the no-replace qualification before
-shipping the hardened CLI.
+The v0.23.2 runtime carries the framework fixes. The v0.23.3 scaffold pins that
+runtime and its public module checksums. To check an application's runtime, run
+`go list -m -json github.com/ShanilKoshitha/goforge` from the application root. A
+fresh app from Forge v0.23.3 shows `Version` as `v0.23.2` and omits the `Replace`
+field. Run `go mod verify` to validate the downloaded dependencies.

@@ -16,7 +16,8 @@ where you want to create the app.
 
 ## 1. Install Forge
 
-These examples use Forge v0.23.1.
+Use Forge v0.23.3 for this walkthrough. It generates format-17 applications
+that use the GoForge v0.23.2 runtime.
 
 ### Windows
 
@@ -25,12 +26,12 @@ adds Forge's binary directory to your current and user `PATH`.
 
 ```powershell
 $installer = Join-Path $env:TEMP 'goforge-install.ps1'
-Invoke-WebRequest 'https://raw.githubusercontent.com/ShanilKoshitha/goforge/v0.23.1/scripts/install.ps1' -OutFile $installer
+Invoke-WebRequest 'https://raw.githubusercontent.com/ShanilKoshitha/goforge/v0.23.3/scripts/install.ps1' -OutFile $installer
 Get-Content $installer
 ```
 
 ```powershell
-& $installer -Version v0.23.1
+& $installer -Version v0.23.3
 forge version
 ```
 
@@ -43,7 +44,7 @@ of `go env GOPATH` if `GOBIN` is empty. [Installer source](../scripts/install.ps
 ### macOS and Linux
 
 ```sh
-go install -v github.com/ShanilKoshitha/goforge/cmd/forge@v0.23.1
+go install -v github.com/ShanilKoshitha/goforge/cmd/forge@v0.23.3
 gobin="$(go env GOBIN)"
 if [ -z "$gobin" ]; then
   gopath="$(go env GOPATH)"
@@ -77,7 +78,9 @@ APP_URL=http://localhost:8080
 
 Keep the generated secrets and database URL. Use these local settings only on
 your development machine. They allow HTTP session cookies and the local
-Mailpit configuration.
+Mailpit configuration. For production, place the application listener behind
+an HTTPS reverse proxy and use verified TLS for remote PostgreSQL.
+[Security and deployment guide](security-upgrade.md)
 
 ## 3. Generate and run an Issue resource
 
