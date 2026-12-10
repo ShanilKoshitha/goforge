@@ -2811,3 +2811,21 @@ race reruns passed. Runtime publication and adoption are separate release gates.
 | Public archive checksum | `h1:q/65sLthijJQpto9ZzG3/HOtm0ET8Bpomn8BTuJDpoA=` verified with a fresh module cache and `sum.golang.org`. The public installer matched the source blob and the installed Forge reported the same module checksum. |
 | Public go.mod checksum | `h1:5hpHaWRKBSFAULPVWJW1hRch0/U65MCgda65mlt3VlM=` verified independently through the public Go module download. |
 | v0.23.3 fresh-app qualification | A normal format-17 app without local replacement generated related resources and passed module and artifact checks, tests, race checks, and vet. Windows and Linux advisory scans reported zero known findings. The five Go binaries report the public v0.23.2 runtime checksum. PostgreSQL migrations and all ten doctor checks passed. |
+
+## Scheduler acceptance follow-up
+
+The [v0.23.3 tag CI run](https://github.com/ShanilKoshitha/goforge/actions/runs/48434265109)
+failed `TestGeneratedSchedulePostgresWorkflow`. The [main CI run on the same commit](https://github.com/ShanilKoshitha/goforge/actions/runs/48434256713)
+passed. Development startup crossed a UTC minute and the worker completed both
+jobs. The fixture reused one business key across the two occurrences, so the
+second insert was ignored. The test then looked for an effect for the newer
+cursor job ID.
+
+The fixture now keys effects by business key and scheduled time. The test
+retains a prior occurrence and follows a completed effect linked to its
+scheduler enqueue event. This lets the test verify the scheduled minute, first
+attempt, and queue removal independent of later cursor updates. With the old
+key, the retained effect reproduced the timeout on local PostgreSQL 18. With
+the corrected key, the generated workflow passed three consecutive Windows
+race runs on Go 1.26.12. The scheduler packages also passed with the race
+detector and live PostgreSQL, and vet passed for the affected packages.
