@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -406,10 +407,8 @@ func TestGeneratedSchedulePostgresWorkflow(t *testing.T) {
 	if _, err := db.ExecContext(context.Background(), "DELETE FROM goforge_jobs WHERE name = $1", scheduleAcceptanceJobName); err != nil {
 		t.Fatalf("reset scheduled jobs before forge dev: %v", err)
 	}
-	if _, err := db.ExecContext(context.Background(), "DELETE FROM schedule_effects"); err != nil {
-		t.Fatalf("reset scheduled effects before forge dev: %v", err)
-	}
-	if _, err := db.ExecContext(context.Background(), `
+	var developmentSeedMinute time.Time
+	if err := db.QueryRowContext(context.Background(), `
 		UPDATE goforge_schedules
 		SET next_run_at = date_trunc('minute', clock_timestamp()),
 			last_evaluated_at = NULL,
@@ -418,8 +417,16 @@ func TestGeneratedSchedulePostgresWorkflow(t *testing.T) {
 			last_job_id = NULL,
 			last_outcome = NULL,
 			updated_at = clock_timestamp()
-		WHERE name = $1`, scheduleAcceptanceName); err != nil {
+		WHERE name = $1
+		RETURNING next_run_at`, scheduleAcceptanceName).Scan(&developmentSeedMinute); err != nil {
 		t.Fatalf("reseed due schedule cursor before forge dev: %v", err)
+	}
+	// Retain a completed occurrence of the same business key so this always
+	// exercises a minute boundary, even if forge dev starts within one minute.
+	if _, err := db.ExecContext(context.Background(), `
+		UPDATE schedule_effects SET scheduled_at = $1 WHERE job_id = $2::uuid`,
+		developmentSeedMinute.Add(-time.Minute), effectJobID); err != nil {
+		t.Fatalf("prepare prior scheduled effect before forge dev: %v", err)
 	}
 
 	developmentAddress := freeAddress(t)
@@ -453,45 +460,37 @@ func TestGeneratedSchedulePostgresWorkflow(t *testing.T) {
 	baseURL := "http://" + developmentAddress
 	waitForHealth(t, baseURL, developmentOutput)
 
+	// Observe a durable completed occurrence. The scheduler's cursor can advance
+	// while the development server is still building or while this test polls.
 	var developmentJobID string
-	jobAcceptanceEventually(t, 10*time.Second, func() (bool, string) {
+	var developmentEffectAt time.Time
+	var developmentAttempt int
+	jobAcceptanceEventually(t, 12*time.Second, func() (bool, string) {
 		err := db.QueryRowContext(context.Background(), `
-			SELECT COALESCE(last_job_id, '')
-			FROM goforge_schedules WHERE name = $1`, scheduleAcceptanceName).Scan(&developmentJobID)
-		return err == nil && developmentJobID != "", fmt.Sprintf("job=%q err=%v\n%s", developmentJobID, err, developmentOutput.String())
+			SELECT effect.job_id::text, effect.scheduled_at, effect.attempt
+			FROM schedule_effects AS effect
+			WHERE effect.business_key = $1 AND effect.scheduled_at >= $2
+			  AND NOT EXISTS (SELECT 1 FROM goforge_jobs AS queued WHERE queued.id = effect.job_id)
+			ORDER BY effect.scheduled_at
+			LIMIT 1`, scheduleAcceptanceBusinessKey, developmentSeedMinute).Scan(
+			&developmentJobID, &developmentEffectAt, &developmentAttempt,
+		)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("read completed forge dev occurrence: %v", err)
+		}
+		output := developmentOutput.String()
+		return err == nil && scheduleAcceptanceHasLabelledLine(output, "scheduler", "schedule enqueued", "job_id="+developmentJobID),
+			fmt.Sprintf("completed job=%q\n%s", developmentJobID, output)
 	})
+	if developmentAttempt != 1 || !developmentEffectAt.Equal(developmentEffectAt.Truncate(time.Minute)) {
+		t.Fatalf("forge dev worker effect attempt=%d at=%s, want attempt 1 at a scheduled minute", developmentAttempt, developmentEffectAt.UTC().Format(time.RFC3339Nano))
+	}
 	if _, err := db.ExecContext(context.Background(), `
 		UPDATE goforge_schedules
 		SET next_run_at = date_trunc('minute', clock_timestamp()) + interval '1 day',
 			updated_at = clock_timestamp()
 		WHERE name = $1`, scheduleAcceptanceName); err != nil {
-		t.Fatalf("freeze schedule cursor after forge dev materialization: %v", err)
-	}
-	var developmentOccurrence time.Time
-	var developmentOutcome string
-	if err := db.QueryRowContext(context.Background(), `
-		SELECT last_occurrence_at, last_outcome
-		FROM goforge_schedules WHERE name = $1`, scheduleAcceptanceName).Scan(&developmentOccurrence, &developmentOutcome); err != nil {
-		t.Fatalf("read forge dev schedule materialization: %v", err)
-	}
-	if developmentOutcome != "enqueued" {
-		t.Fatalf("forge dev scheduler outcome = %q, want enqueued\n%s", developmentOutcome, developmentOutput.String())
-	}
-	jobAcceptanceEventually(t, 12*time.Second, func() (bool, string) {
-		effects := jobAcceptanceCount(t, db, "SELECT COUNT(*) FROM schedule_effects WHERE job_id = $1::uuid", developmentJobID)
-		queued := jobAcceptanceCount(t, db, "SELECT COUNT(*) FROM goforge_jobs WHERE id = $1::uuid", developmentJobID)
-		return effects == 1 && queued == 0, fmt.Sprintf("effect=%d queued=%d job=%s\n%s", effects, queued, developmentJobID, developmentOutput.String())
-	})
-	var developmentEffectAt time.Time
-	var developmentAttempt int
-	if err := db.QueryRowContext(context.Background(), `
-		SELECT scheduled_at, attempt FROM schedule_effects WHERE job_id = $1::uuid`, developmentJobID,
-	).Scan(&developmentEffectAt, &developmentAttempt); err != nil {
-		t.Fatalf("read forge dev scheduled effect: %v", err)
-	}
-	if developmentAttempt != 1 || !developmentEffectAt.UTC().Equal(developmentOccurrence.UTC()) {
-		t.Fatalf("forge dev worker effect attempt=%d at=%s, want attempt=1 at=%s",
-			developmentAttempt, developmentEffectAt.UTC().Format(time.RFC3339), developmentOccurrence.UTC().Format(time.RFC3339))
+		t.Fatalf("freeze schedule after completed forge dev occurrence: %v", err)
 	}
 
 	initialBody := developmentResponse(t, baseURL)
@@ -537,12 +536,19 @@ func TestGeneratedSchedulePostgresWorkflow(t *testing.T) {
 	}
 }
 
-func scheduleAcceptanceHasLabelledLine(output, service, marker string) bool {
+func scheduleAcceptanceHasLabelledLine(output, service string, markers ...string) bool {
 	prefix := "[" + service + "] "
+lines:
 	for _, line := range strings.Split(output, "\n") {
-		if strings.HasPrefix(line, prefix) && strings.Contains(line, marker) {
-			return true
+		if !strings.HasPrefix(line, prefix) {
+			continue
 		}
+		for _, marker := range markers {
+			if !strings.Contains(line, marker) {
+				continue lines
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -627,7 +633,7 @@ func (handler RecordScheduledEffectHandler) Handle(ctx context.Context, payload 
 		return errors.New("record scheduled effect requires job execution metadata")
 	}
 	_, err := handler.Dependencies.DB.ExecContext(ctx,
-		"INSERT INTO schedule_effects (business_key, scheduled_at, job_id, attempt) VALUES ($1, $2, $3::uuid, $4) ON CONFLICT (business_key) DO NOTHING",
+		"INSERT INTO schedule_effects (business_key, scheduled_at, job_id, attempt) VALUES ($1, $2, $3::uuid, $4) ON CONFLICT (business_key, scheduled_at) DO NOTHING",
 		payload.BusinessKey, payload.ScheduledAt, execution.ID, execution.Attempt,
 	)
 	return err
@@ -702,11 +708,12 @@ func NewRegistry() (*schedule.Registry, error) {
 `
 
 const scheduleAcceptanceMigrationUp = `CREATE TABLE schedule_effects (
-    business_key text PRIMARY KEY,
+    business_key text NOT NULL,
     scheduled_at timestamptz NOT NULL,
     job_id uuid NOT NULL,
     attempt integer NOT NULL CHECK (attempt > 0),
-    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (business_key, scheduled_at)
 );
 `
 
